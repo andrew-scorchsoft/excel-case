@@ -34,11 +34,22 @@ class Question:
     tolerance: float = 0.0                    # absolute tolerance for numbers
     case_sensitive: bool = False              # for text answers
     example: str | None = None                # worked example shown to the player
-    excel_formula: str | None = None          # optional reference formula for cross-checking
+    excel_formula: str | None = None          # optional reference formula, recalculated by LibreOffice to cross-check
     hint: str | None = None                   # not shown to players; for designers/reviewers
+    explanation: str | Callable[["CaseContext"], str] | None = None   # "how it's solved", solution file only
+    solution_formula: str | None = None       # display-only formula for the solution (may use LAMBDA/LET etc.)
 
     def solve(self, ctx: "CaseContext") -> Any:
         return self.solver(ctx) if callable(self.solver) else self.solver
+
+    def explain(self, ctx: "CaseContext") -> str:
+        e = self.explanation
+        return (e(ctx) if callable(e) else e) or ""
+
+    @property
+    def shown_formula(self) -> str | None:
+        f = self.solution_formula or self.excel_formula
+        return None if f is None else (f if f.startswith("=") else "=" + f)
 
 
 @dataclass

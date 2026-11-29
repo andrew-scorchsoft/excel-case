@@ -151,6 +151,14 @@ def _fmt(value: Any, number_format: str) -> str:
         return "TRUE" if value else "FALSE"
     if isinstance(value, (int, float)):
         nf = number_format or "General"
+        if ";" in nf:                       # pos;neg;zero sections
+            parts = nf.split(";")
+            if value == 0 and len(parts) > 2:
+                z = parts[2]
+                return z.strip('"') if z.startswith('"') else _fmt(value, z)
+            if value < 0 and len(parts) > 1:
+                return _fmt(abs(value), parts[1].lstrip("-")).join(["-", ""]) if parts[1].startswith("-") else _fmt(abs(value), parts[1])
+            nf = parts[0]
         m = re.fullmatch(r"(#,##)?0(\.0+)?(%)?", nf)
         if m:
             dec = len(m.group(2)) - 1 if m.group(2) else 0
@@ -196,6 +204,41 @@ def _cf_lookup(ws: Worksheet):
                 c1, r1, c2, r2 = rng.bounds
                 rules.append(((r1, c1, r2, c2), anchor, target, frgb, font_rgb, rule.priority))
     rules.sort(key=lambda x: x[-1])
+    scales = []
+    for cf_range, cf_rules in ws.conditional_formatting._cf_rules.items():
+        for rule in cf_rules:
+            if rule.type != "colorScale" or rule.colorScale is None:
+                continue
+            cs = rule.colorScale
+            for rng in cf_range.sqref.ranges:
+                c1, r1, c2, r2 = rng.bounds
+                vals = [v for row in ws.iter_rows(min_row=r1, max_row=r2, min_col=c1, max_col=c2, values_only=True)
+                        for v in row if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                if not vals:
+                    continue
+                lo, hi = min(vals), max(vals)
+                stops = []
+                for cfvo, colr in zip(cs.cfvo, cs.color):
+                    if cfvo.type == "min": x = lo
+                    elif cfvo.type == "max": x = hi
+                    elif cfvo.type == "num": x = float(cfvo.val)
+                    elif cfvo.type == "percentile": x = sorted(vals)[int((len(vals) - 1) * float(cfvo.val) / 100)]
+                    else: x = lo + (hi - lo) * float(cfvo.val or 50) / 100
+                    stops.append((x, _rgb(colr, (255, 255, 255))))
+                scales.append(((r1, c1, r2, c2), sorted(stops, key=lambda t: t[0])))
+
+    def scale_colour(r, c, v):
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            return None
+        for (r1, c1, r2, c2), stops in scales:
+            if r1 <= r <= r2 and c1 <= c <= c2:
+                if v <= stops[0][0]: return stops[0][1]
+                for (x0, k0), (x1, k1) in zip(stops, stops[1:]):
+                    if v <= x1:
+                        f = 0 if x1 == x0 else (v - x0) / (x1 - x0)
+                        return tuple(int(a + (b - a) * f) for a, b in zip(k0, k1))
+                return stops[-1][1]
+        return None
 
     def look(r, c, v):
         for (r1, c1, r2, c2), anchor, target, frgb, font_rgb, _ in rules:
@@ -212,8 +255,9 @@ def _cf_lookup(ws: Worksheet):
                     continue
                 if vv == target:
                     return frgb, font_rgb
-        return None
-    return look if rules else (lambda r, c, v: None)
+        sc = scale_colour(r, c, v) if scales else None
+        return (sc, None) if sc else None
+    return look if (rules or scales) else (lambda r, c, v: None)
 
 
 # ---- main renderer ------------------------------------------------------------------
@@ -412,7 +456,15 @@ def _wrap(text: str, font, px: int, width: int) -> list[str]:
     lines = []
     for para in text.split("\n"):
         cur = ""
-        for word in para.split(" "):
+        words = []
+        for word in para.split(" "):          # Excel breaks over-long words mid-word
+            while _text_width(word, font, px) > width and len(word) > 1:
+                k = len(word)
+                while k > 1 and _text_width(word[:k], font, px) > width:
+                    k -= 1
+                words.append(word[:k]); word = word[k:]
+            words.append(word)
+        for word in words:
             trial = f"{cur} {word}" if cur else word
             if _text_width(trial, font, px) <= width or not cur:
                 cur = trial

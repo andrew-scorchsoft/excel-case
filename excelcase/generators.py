@@ -131,6 +131,30 @@ def bfs(grid: list[list[Any]], start: tuple[int, int], passable) -> dict[tuple[i
     return dist
 
 
+def bfs_path(grid: list[list[Any]], start: tuple[int, int], goal: tuple[int, int], passable) -> list[tuple[int, int]]:
+    """One shortest 4-neighbour path start..goal (inclusive), or [] if unreachable.
+    Neighbour order N,S,E,W makes the chosen path deterministic."""
+    from collections import deque
+    prev = {start: None}
+    q = deque([start])
+    R, C = len(grid), len(grid[0])
+    while q:
+        cur = q.popleft()
+        if cur == goal:
+            break
+        for di, dj in DIRS.values():
+            n = (cur[0] + di, cur[1] + dj)
+            if 0 <= n[0] < R and 0 <= n[1] < C and n not in prev and (n == goal or passable(grid[n[0]][n[1]])):
+                prev[n] = cur
+                q.append(n)
+    if goal not in prev:
+        return []
+    path, cur = [], goal
+    while cur is not None:
+        path.append(cur); cur = prev[cur]
+    return path[::-1]
+
+
 # ---- tabular / game data ------------------------------------------------------------
 FIRST = ["Ada", "Bo", "Cyd", "Dee", "Eli", "Fay", "Gus", "Hal", "Ivy", "Jo", "Kit", "Lux",
          "Max", "Nia", "Oz", "Pip", "Quin", "Rae", "Sol", "Tam", "Uma", "Vic", "Wren", "Xan", "Yuri", "Zed"]

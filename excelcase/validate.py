@@ -151,12 +151,18 @@ def validate_workbook(player_path: str | Path, key_path: str | Path | None = Non
     rep = Report()
     player_path = Path(player_path)
     key_path = Path(key_path) if key_path else player_path.with_suffix(".key.json")
-    key = json.loads(key_path.read_text())["answers"] if key_path.exists() else {}
+    key_doc = json.loads(key_path.read_text()) if key_path.exists() else {}
+    key = key_doc.get("answers", {})
+    sol_sheets = set(key_doc.get("meta", {}).get("solution_sheets", []))
     size_mb = player_path.stat().st_size / 1e6
     if size_mb > max_file_mb:
         rep.add("warning", "file-size", f"{size_mb:.1f} MB; large files are slow to open under time pressure")
     wb = load_workbook(player_path)
     for ws in wb.worksheets:
+        if ws.title in sol_sheets:
+            rep.add("error", "solution-sheet-leak", f"solution sheet '{ws.title}' is in the player file")
+        if isinstance(ws["B1"].value, str) and ws["B1"].value.startswith("SOLUTION"):
+            rep.add("error", "solution-banner", f"'{ws.title}' carries the SOLUTION banner - wrong file?")
         if len(ws.title) > EXCEL_LIMITS["sheet_name_length"]:
             rep.add("error", "sheet-name", f"'{ws.title}' longer than 31 chars")
         if ws.sheet_state != "visible":
@@ -195,6 +201,30 @@ def validate_workbook(player_path: str | Path, key_path: str | Path | None = Non
                     for qid, ans in distinctive.items():
                         if ans.casefold() in v.casefold():
                             rep.add("warning", "possible-leak", f"answer of {qid} ({ans!r}) appears on the case sheet")
+    return rep
+
+
+def validate_solution(solution_path: str | Path, key_path: str | Path, case: Case | None = None) -> Report:
+    """The shareable solution must be complete: it grades 100% (bonus included), has the
+    banner, the Answer Key sheet and every declared worked-solution sheet, and (if the
+    case is given) every question has a 'how it's solved' explanation."""
+    rep = Report()
+    key_doc = json.loads(Path(key_path).read_text())
+    wb = load_workbook(solution_path)
+    for name in key_doc["meta"].get("solution_sheets", []):
+        if name not in wb.sheetnames:
+            rep.add("error", "solution-sheet-missing", f"'{name}' missing from solution file")
+    banner = wb.worksheets[0]["B1"].value
+    if not (isinstance(banner, str) and banner.startswith("SOLUTION")):
+        rep.add("error", "no-solution-banner", "first sheet lacks the SOLUTION banner")
+    g = grade(solution_path, key_path)
+    wrong = [q for q, r in g.per_question.items() if not r["correct"]]
+    if wrong:
+        rep.add("error", "solution-incomplete", f"solution file has wrong/missing answers for {wrong}")
+    if case is not None:
+        missing = [q.id for q in case.questions if not q.explain(case.ctx)]
+        if missing:
+            rep.add("warning", "no-explanation", f"no 'how it's solved' text for {missing}")
     return rep
 
 
@@ -319,7 +349,5 @@ def full_check(builder, paths: dict[str, Path], make_case: Callable[[int], Case]
     if formulas:
         rep.extend(cross_check_formulas(builder))
     if solution_grades_full and "solution" in paths and "key" in paths:
-        g = grade(paths["solution"], paths["key"])
-        if g.score < g.max_score:
-            rep.add("error", "solution-grade", f"solution file grades {g.score}/{g.max_score}")
+        rep.extend(validate_solution(paths["solution"], paths["key"], builder.case))
     return rep

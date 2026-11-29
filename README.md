@@ -29,10 +29,38 @@ l1 = case.level(1, "Warm-up", "Count things.")
 l1.q("L1Q1", "How many sixes?", lambda c: c["rolls"].count(6),
      excel_formula="COUNTIF(Rolls,6)", example="the first 20 rolls contain 3 ones.")
 
+l1.questions[-1].explanation = "COUNTIF over the rolls."   # or pass explanation=... to q()
+
 b = CaseBuilder(case)
 ws = b.data_sheet("Data")      # draw data, tables, grids on it ...
+
+@b.solution                    # worked-solution sheets: only in the solution file
+def working(b):
+    ws = b.solution_sheet("Working")
+    ...                        # traces, routes drawn on maps, charts, live formulas
+
 paths = b.save("out/my_case.xlsx")   # player .xlsx + .key.json + .solution.xlsx
 ```
+
+## The three outputs
+
+| File | Who gets it | Contents |
+|---|---|---|
+| `my_case.xlsx` | players | story, rules, levels, empty yellow answer cells, data sheets |
+| `my_case.solution.xlsx` | shareable after the event | red SOLUTION banner; answers filled in green; a "how it's solved" note next to each answer; an **Answer Key** sheet (answer, tolerance, points, explanation, reference formula shown as text); worked-solution sheets from `@b.solution` steps |
+| `my_case.key.json` | the grader only | machine-readable answers and tolerances |
+
+The validators make sure these stay separate. `validate_workbook` fails the
+player file if it contains a solution sheet, the SOLUTION banner or a filled
+answer cell. `validate_solution` fails the solution file unless it grades 100%,
+has every declared solution sheet, and (as a warning) has an explanation for
+every question.
+
+Each question can carry two formulas:
+- `excel_formula`: classic functions only. LibreOffice recalculates it to
+  cross-check the Python answer.
+- `solution_formula`: shown to readers only, so it may use LAMBDA, LET, REDUCE
+  and other newer functions.
 
 ## Modules
 

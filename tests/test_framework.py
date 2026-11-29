@@ -176,3 +176,52 @@ def test_qubit_quarry_example(tmp_path):
     b, paths = qq.build(4, tmp_path)
     rep = validate.full_check(b, paths, make_case=qq.make_case, formulas=False)
     assert rep.ok, str(rep)
+
+
+# ---- shareable solution workbook ---------------------------------------------------
+def test_solution_file_is_complete_and_separate(tmp_path):
+    from openpyxl import load_workbook
+    b, paths = build_tiny(tmp_path)
+    rep = validate.validate_solution(paths["solution"], paths["key"], b.case)
+    assert rep.ok, str(rep)
+    sol = load_workbook(paths["solution"])
+    assert "Answer Key" in sol.sheetnames and sol["Case"]["B1"].value.startswith("SOLUTION")
+    player = load_workbook(paths["player"])
+    assert "Answer Key" not in player.sheetnames and player["Case"]["B1"].value is None
+
+
+def test_solution_steps_only_in_solution(tmp_path):
+    case = tiny_case()
+    b = CaseBuilder(case)
+    @b.solution
+    def extra(b):
+        b.solution_sheet("Working").cell(1, 1, "worked")
+    with pytest.raises(RuntimeError):
+        b.solution_sheet("Too early")
+    paths = b.save(tmp_path / "t.xlsx")
+    from openpyxl import load_workbook
+    assert "Working" in load_workbook(paths["solution"]).sheetnames
+    assert "Working" not in load_workbook(paths["player"]).sheetnames
+
+
+def test_solution_sheet_leak_detected(tmp_path):
+    b, paths = build_tiny(tmp_path)
+    rep = validate.validate_workbook(paths["solution"], paths["key"])
+    codes = {i.code for i in rep.issues}
+    assert {"solution-sheet-leak", "solution-banner", "answer-leak"} <= codes
+
+
+def test_reference_formula_shown_as_text(tmp_path):
+    from openpyxl import load_workbook
+    b, paths = build_tiny(tmp_path)
+    ws = load_workbook(paths["solution"])["Answer Key"]
+    cells = [c for row in ws.iter_rows() for c in row if isinstance(c.value, str) and c.value.startswith("=COUNTIF")]
+    assert cells and all(c.data_type == "s" for c in cells)
+
+
+def test_vault_example_small(tmp_path, monkeypatch):
+    import vector_vault as vv
+    monkeypatch.setattr(vv, "N_DOCS", 2000); monkeypatch.setattr(vv, "N_QUERIES", 200)
+    b, paths = vv.build(5, tmp_path)
+    rep = validate.full_check(b, paths, formulas=False)
+    assert rep.ok, str(rep)

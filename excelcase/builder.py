@@ -4,8 +4,14 @@ solution workbook.
 Outputs of ``save("out/my_case.xlsx")``::
 
     out/my_case.xlsx           player file - questions, empty answer cells, data
-    out/my_case.key.json       answer key (never ship to players)
-    out/my_case.solution.xlsx  same workbook with answers (or reference formulas) filled in
+    out/my_case.key.json       answer key for automated grading (never ship to players)
+    out/my_case.solution.xlsx  shareable solution: answers filled in and highlighted,
+                               "how it's solved" notes beside each answer, an
+                               Answer Key sheet, and any worked-solution sheets
+                               registered with ``@builder.solution``
+
+The solution is built *after* the player file is saved, on the same workbook,
+so it always reflects the exact data the players received.
 
 Design choices that follow esports conventions:
 * The "Case" sheet is first and holds intro, rules, scoring and all levels.
@@ -21,16 +27,18 @@ from pathlib import Path
 from typing import Callable
 
 from openpyxl import Workbook
-from openpyxl.styles import Font
+from openpyxl.styles import Alignment, Font
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .model import Case, Question
 from .sheets import add_name, banner, hide_gridlines, set_widths, write_paragraph
-from .styles import DEFAULT_THEME, Theme, apply, box, fill
+from .styles import DEFAULT_THEME, WRAP, Theme, apply, box, fill
 
 # Column layout of the Case sheet: A gutter | B# | C..I prompt | J answer | K points
 _PROMPT_FIRST, _PROMPT_COLS = 3, 7
 _ANS_COL, _PTS_COL = 10, 11
+_HOW_COL = 12                     # solution file only: 'how it's solved' notes
 
 
 class CaseBuilder:
@@ -40,8 +48,10 @@ class CaseBuilder:
         self.case_ws: Worksheet = self.wb.active
         self.case_ws.title = case_sheet_name
         self.answer_cells: dict[str, str] = {}       # qid -> "A1"
-        self._data_builders: list[tuple[str, Callable[[Worksheet], None]]] = []
+        self._solution_steps: list[Callable[["CaseBuilder"], None]] = []
         self.data_sheets: dict[str, Worksheet] = {}
+        self.solution_sheets: list[str] = []
+        self._in_solution = False
 
     # ---- designer hooks ---------------------------------------------------------
     def data_sheet(self, name: str, gridlines: bool = True, tab_colour: str | None = None) -> Worksheet:
@@ -53,6 +63,21 @@ class CaseBuilder:
         if tab_colour:
             ws.sheet_properties.tabColor = tab_colour
         self.data_sheets[name] = ws
+        return ws
+
+    def solution(self, fn: Callable[["CaseBuilder"], None]) -> Callable[["CaseBuilder"], None]:
+        """Register a worked-solution step (decorator). It runs only when the solution
+        workbook is produced; create sheets in it with ``solution_sheet``. Steps may
+        also draw on existing data sheets (e.g. paint the route on a map) - those
+        changes appear only in the solution file."""
+        self._solution_steps.append(fn)
+        return fn
+
+    def solution_sheet(self, name: str, gridlines: bool = True, tab_colour: str = "C00000") -> Worksheet:
+        if not self._in_solution:
+            raise RuntimeError("solution_sheet() may only be called inside a @builder.solution step")
+        ws = self.data_sheet(name, gridlines=gridlines, tab_colour=tab_colour)
+        self.solution_sheets.append(name)
         return ws
 
     # ---- case sheet -------------------------------------------------------------
@@ -142,25 +167,91 @@ class CaseBuilder:
     def save(self, path: str | Path, solution: bool = True, key: bool = True) -> dict[str, Path]:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if self._in_solution:
+            raise RuntimeError("save() already produced the solution; build a new CaseBuilder")
         if not self.answer_cells:
             self.build()
         out = {"player": path}
         self.wb.save(path)
         answers = self.case.answer_key()
+        if solution:
+            sp = path.with_suffix(".solution.xlsx")
+            self._render_solution(answers)
+            self.wb.save(sp)
+            out["solution"] = sp
         if key:
             kp = path.with_suffix(".key.json")
             meta = dict(title=self.case.title, seed=self.case.seed,
-                        total_points=sum(q.points for q in self.case.questions),
-                        answer_cells={k: f"{self.case_ws.title}!{v}" for k, v in self.answer_cells.items()})
+                        total_points=sum(q.points for q in self.case.questions if not self._is_bonus(q)),
+                        answer_cells={k: f"{self.case_ws.title}!{v}" for k, v in self.answer_cells.items()},
+                        solution_sheets=["Answer Key", *self.solution_sheets])
             kp.write_text(json.dumps(dict(meta=meta, answers=answers), indent=2, default=str))
             out["key"] = kp
-        if solution:
-            sp = path.with_suffix(".solution.xlsx")
-            self.fill_answers(answers, use_formulas=False)
-            self.wb.save(sp)
-            self.clear_answers()
-            out["solution"] = sp
         return out
+
+    def _is_bonus(self, q: Question) -> bool:
+        return any(q in lv.questions and lv.bonus for lv in self.case.levels)
+
+    # ---- solution workbook ------------------------------------------------------
+    def _render_solution(self, answers: dict) -> None:
+        self._in_solution = True
+        t, ws, ctx = self.theme, self.case_ws, self.case.ctx
+        # 1. unmistakable banner on the frozen top row
+        ws.merge_cells(start_row=1, start_column=2, end_row=1, end_column=_HOW_COL)
+        apply(ws.cell(1, 2, "SOLUTION – contains all answers. Do not give to players before the case is played."),
+              font=Font(name=t.font, bold=True, color="FFFFFF", size=12), fill=fill("C00000"))
+        ws.row_dimensions[1].height = 22
+        # 2. answers filled + highlighted, explanation beside each one
+        ws.column_dimensions[get_column_letter(_HOW_COL)].width = 70
+        sol_fill, sol_font = fill("C6EFCE"), Font(name=t.font, size=12, bold=True, color="006100")
+        for q in self.case.questions:
+            cell = ws[self.answer_cells[q.id]]
+            cell.value = answers[q.id]["answer"]
+            cell.fill, cell.font = sol_fill, sol_font
+            cell.border = box("00B050", "medium")
+            how = q.explain(ctx)
+            if how:
+                hc = ws.cell(cell.row, _HOW_COL, how)
+                apply(hc, font=Font(name=t.font, size=10, italic=True, color="375623"), alignment=WRAP)
+                lines = sum(max(1, -(-len(p) // 68)) for p in how.split("\n"))
+                cur = ws.row_dimensions[cell.row].height or 15
+                ws.row_dimensions[cell.row].height = max(cur, lines * 14 + 4)
+                for col_ in (2, _PTS_COL):
+                    ws.cell(cell.row, col_).alignment = Alignment(vertical="top")
+        # 3. answer key sheet, placed right after the Case sheet
+        ak = self.wb.create_sheet("Answer Key", 1)
+        ak.sheet_properties.tabColor = "C00000"
+        hide_gridlines(ak)
+        set_widths(ak, {1: 2, 2: 8, 3: 8, 4: 18, 5: 9, 6: 10, 7: 7, 8: 60, 9: 50})
+        apply(ak.cell(1, 2, f"{self.case.title} – answer key"), **t.title())
+        ak.row_dimensions[1].height = 32
+        heads = ["Q", "Level", "Answer", "Type", "Tolerance", "Pts", "How it's solved", "Reference formula"]
+        for j, h in enumerate(heads):
+            apply(ak.cell(3, 2 + j, h), **t.header())
+        r = 4
+        for lv in self.case.levels:
+            for q in lv.questions:
+                spec = answers[q.id]
+                row = [q.id, "Bonus" if lv.bonus else lv.number, spec["answer"], q.answer_type,
+                       q.tolerance or None, q.points, q.explain(ctx) or None, q.shown_formula]
+                for j, v in enumerate(row):
+                    c = ak.cell(r, 2 + j, v)
+                    c.alignment = WRAP if j >= 6 else Alignment(vertical="top")
+                    if j == 7 and isinstance(v, str):
+                        c.data_type = "s"            # show the formula as text, don't evaluate it
+                        c.font = Font(name="Consolas", size=9)
+                apply(ak.cell(r, 4), font=sol_font, fill=sol_fill)
+                how = row[6] or ""
+                ak.row_dimensions[r].height = max(16, 15 * max(1, -(-len(how) // 48), -(-len(row[7] or "") // 48)))
+                r += 1
+        total = sum(q.points for q in self.case.questions if not self._is_bonus(q))
+        ak.cell(r + 1, 6, "Max (excl. bonus)").font = Font(bold=True)
+        ak.cell(r + 1, 6).alignment = Alignment(horizontal="right")
+        ak.cell(r + 1, 7, total).font = Font(bold=True)
+        ak.freeze_panes = "A4"
+        # 4. designer's worked-solution steps
+        for step in self._solution_steps:
+            step(self)
 
     def fill_answers(self, answers: dict | None = None, use_formulas: bool = False) -> None:
         """Write answers (or each question's reference ``excel_formula``) into answer cells."""

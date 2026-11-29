@@ -30,6 +30,7 @@ from openpyxl.styles import Alignment, Font
 from excelcase import Case, CaseBuilder, ComplexityReport, GridCanvas, Legend, assert_forces_approach
 from excelcase import generators as gen, sheets
 from excelcase.complexity import Approach
+from excelcase.styles import fill
 
 N_Q, STEPS, PRELUDE = 5, 36, 8
 G_Q, G_MARKED, G_MAX_R = 16, 5, 200
@@ -185,42 +186,71 @@ def make_case(seed: int = 3) -> Case:
     l1 = case.level(1, "Wiring", "The first 8 steps contain only X, CNOT and SWAP, so the state stays a single basis index.")
     l1.q("L1Q1", "How many two-qubit gates (CNOT, CZ, SWAP) does the whole circuit contain?",
          lambda c: sum(g["gate"] in TWO_Q for g in c["circuit"]),
-         example=f"the first 8 steps contain {sum(g['gate'] in TWO_Q for g in circ[:8])}.")
+         example=f"the first 8 steps contain {sum(g['gate'] in TWO_Q for g in circ[:8])}.",
+         explanation="Count rows of the Circuit table whose Gate is CNOT, CZ or SWAP.",
+         solution_formula='SUM(COUNTIF(Circuit[Gate],{"CNOT","CZ","SWAP"}))')
     after = lambda k: int(np.argmax(np.abs(run(circ, N_Q, k))))
     l1.q("L1Q2", "After step 8, which basis index has amplitude 1?", lambda c: after(PRELUDE),
-         example=f"after step 3 it is index {after(3)}.")
+         example=f"after step 3 it is index {after(3)}.",
+         explanation=("Track one integer. X on qubit t is BITXOR(i, 2^t). CNOT flips bit t only if bit c is set. "
+                      "SWAP exchanges bits c and t."),
+         solution_formula=('REDUCE(0,SEQUENCE(8),LAMBDA(i,s,LET(g,INDEX(Circuit[Gate],s),t,INDEX(Circuit[Target],s),'
+                           'c,INDEX(Circuit[Control],s),bt,BITAND(BITRSHIFT(i,t),1),bc,BITAND(BITRSHIFT(i,c),1),'
+                           'SWITCH(g,"X",BITXOR(i,2^t),"CNOT",BITXOR(i,bc*2^t),"SWAP",BITXOR(i,(bt<>bc)*(2^t+2^c))))))'))
 
     l2 = case.level(2, "Superposition", "Hadamards split each amplitude in two.")
     nz = lambda k: int(np.sum(np.abs(run(circ, N_Q, k)) > 1e-9))
     l2.q("L2Q1", "After step 16, how many basis indices have a non-zero amplitude?", lambda c: nz(16),
-         example=f"after step 9 there are {nz(9)}.")
+         example=f"after step 9 there are {nz(9)}.",
+         explanation=("Build the general simulator here: one APPLY(state, step) LAMBDA covering every gate rule, "
+                      "run with REDUCE over the steps. Then count ABS(amplitude) > 1E-9 (use a tolerance, never = 0). "
+                      "The State trace sheet shows every intermediate state."),
+         solution_formula=('APPLY = LAMBDA(s,k, LET(n,ROWS(s), i,SEQUENCE(n)-1, g,INDEX(Circuit[Gate],k), t,INDEX(Circuit[Target],k), '
+                           'c,INDEX(Circuit[Control],k), bt,BITAND(BITRSHIFT(i,t),1), j,BITXOR(i,2^t), '
+                           'm,SWITCH(g,"H",{1,1;1,-1}/SQRT(2),"X",{0,1;1,0},"Z",{1,0;0,-1},"RY",LET(h,RADIANS(INDEX(Circuit[Angle],k))/2,'
+                           '{1,0;0,1}*COS(h)+{0,-1;1,0}*SIN(h)),0), ... ))'))
 
     l3 = case.level(3, "Interference", "Amplitudes can be negative and cancel out.")
     a0 = run(circ, N_Q, 12)[0]
     l3.q("L3Q1", f"After the full circuit, what is the amplitude of index {d['amp_probe']}? (4 dp, keep the sign)",
          lambda c: round(float(final[c['amp_probe']]), 4), tolerance=0.00006,
-         example=f"after step 12 the amplitude of index 0 is {a0:.4f}.")
+         example=f"after step 12 the amplitude of index 0 is {a0:.4f}.",
+         explanation=lambda c: (f"Run all {STEPS} steps and read index {c['amp_probe']}: {final[c['amp_probe']]:+.6f}. "
+                                "A sign error in Z, CZ or RY shows up here first (column 36 of State trace)."))
 
     l4 = case.level(4, "Measurement", "Measure the finished circuit.")
     qp = d["qubit_probe"]
     l4.q("L4Q1", f"What is the probability that qubit {qp} reads 1? (4 dp)",
          lambda c: round(float(probs[(np.arange(2 ** N_Q) >> qp) & 1 == 1].sum()), 4), tolerance=0.00006,
          example=f"the probability that qubit {(qp + 1) % N_Q} reads 1 is "
-                 f"{probs[(np.arange(2 ** N_Q) >> ((qp + 1) % N_Q)) & 1 == 1].sum():.4f}.")
-    l4.q("L4Q2", "Which basis index is the most likely outcome?", lambda c: int(np.argmax(probs)))
+                 f"{probs[(np.arange(2 ** N_Q) >> ((qp + 1) % N_Q)) & 1 == 1].sum():.4f}.",
+         explanation=f"Square every final amplitude, then sum those whose index has bit {qp} set.",
+         solution_formula=f'SUMPRODUCT(final^2, BITAND(BITRSHIFT(SEQUENCE(32)-1,{qp}),1))')
+    l4.q("L4Q2", "Which basis index is the most likely outcome?", lambda c: int(np.argmax(probs)),
+         explanation=lambda c: f"Largest squared amplitude: index {int(np.argmax(probs))} with probability {probs.max():.4f}.",
+         solution_formula="XMATCH(MAX(final^2),final^2)-1")
 
     l5 = case.level(5, "Grover's search",
                     f"Grover sheet: {G_Q} qubits ({2 ** G_Q:,} amplitudes). Start with H on every qubit of index 0, "
                     "then repeat the listed iteration r times. Success = total probability of the marked indices.")
     l5.q("L5Q1", "What is the success probability after r = 5 iterations? (4 dp)",
          lambda c: round(grov[5], 4), tolerance=0.00006,
-         example=f"after r = 0 it is {G_MARKED}/{2 ** G_Q:,} = {grov[0]:.4f}; after r = 1 it is {grov[1]:.4f}.")
+         example=f"after r = 0 it is {G_MARKED}/{2 ** G_Q:,} = {grov[0]:.4f}; after r = 1 it is {grov[1]:.4f}.",
+         explanation=("Running it gate by gate (66 gates on 65,536 amplitudes per round) is too slow. Insight: the "
+                      "ORACLE flips the marked amplitudes' sign, and the H·X·MCZ·X·H block maps every amplitude "
+                      "a → 2·mean − a (up to a global sign, which doesn't change probabilities). So one round is "
+                      "two array operations. Even simpler, P(r) = sin²((2r+1)·θ) with θ = asin(√(5/65536))."),
+         solution_formula="SIN((2*5+1)*ASIN(SQRT(5/2^16)))^2")
     best = int(np.argmax(grov[1:]) + 1)
-    l5.q("L5Q2", f"Which r between 1 and {G_MAX_R} gives the highest success probability?", lambda c: best)
+    l5.q("L5Q2", f"Which r between 1 and {G_MAX_R} gives the highest success probability?", lambda c: best,
+         explanation=lambda c: (f"P peaks when (2r+1)θ ≈ π/2, i.e. r ≈ π/(4θ) − ½ ≈ {math.pi / (4 * math.asin(math.sqrt(G_MARKED / 2 ** G_Q))) - .5:.2f}, "
+                                f"so r = {best} with P = {grov[best]:.6f}. The Grover curve sheet charts every r."),
+         solution_formula=f"XMATCH(MAX(SIN((2*SEQUENCE({G_MAX_R})+1)*ASIN(SQRT(5/2^16)))^2),SIN((2*SEQUENCE({G_MAX_R})+1)*ASIN(SQRT(5/2^16)))^2)")
 
     b = case.level(99, "Overshoot", "Too much of a good thing.", bonus=True, points=50)
     l = next(rr for rr in range(best + 1, G_MAX_R + 1) if grov[rr] < 0.01)
-    b.q("B1", "What is the first r after that peak where the success probability falls below 0.01?", lambda c: l)
+    b.q("B1", "What is the first r after that peak where the success probability falls below 0.01?", lambda c: l,
+        explanation=lambda c: f"Grover overshoots: past the peak the amplitude rotates away again. P(r) first drops below 0.01 at r = {l} (P = {grov[l]:.5f}).")
     return case
 
 
@@ -300,6 +330,58 @@ def build(seed: int = 3, outdir: str | Path = "out/qubit_quarry"):
             (6, "H", "q0 … q15", "one H on each qubit")]
     sheets.write_table(gw, 3, 2, ["Order", "Gate", "Qubits", "Note"], rows, name="GroverIteration")
     sheets.write_table(gw, 3, 6, ["Marked"], [(m,) for m in d["marked"]], name="Marked")
+    @b.solution
+    def worked(b: CaseBuilder):
+        from openpyxl.chart import LineChart, Reference
+        from openpyxl.formatting.rule import ColorScaleRule
+        # state vector after every step, colour-coded (red negative, blue positive)
+        ws = b.solution_sheet("State trace", gridlines=False)
+        ws.cell(1, 2, "Amplitude of every basis index after each step (red < 0 < blue)").font = Font(bold=True, size=13)
+        sheets.set_widths(ws, {1: 2, 2: 7, 3: 9})
+        ws.cell(3, 2, "Index").font = Font(bold=True)
+        ws.cell(3, 3, "q4…q0").font = Font(bold=True)
+        states = [run(d["circuit"], N_Q, k) for k in range(STEPS + 1)]
+        for k in range(STEPS + 1):
+            h = ws.cell(3, 4 + k, k)
+            h.font = Font(bold=True); h.alignment = Alignment(horizontal="center")
+            ws.column_dimensions[sheets.col(4 + k)].width = 7.5
+        ws.cell(2, 4, "step →").font = Font(italic=True, color="7F7F7F")
+        for i in range(2 ** N_Q):
+            ws.cell(4 + i, 2, i)
+            ws.cell(4 + i, 3, format(i, f"0{N_Q}b")).font = Font(name="Consolas")
+            for k, st in enumerate(states):
+                v = round(float(st[i]), 4)
+                c = ws.cell(4 + i, 4 + k, 0 if abs(v) < 1e-9 else v)
+                c.number_format = '0.000;-0.000;""'
+                c.font = Font(size=9)
+        rng = f"D4:{sheets.col(4 + STEPS)}{3 + 2 ** N_Q}"
+        ws.conditional_formatting.add(rng, ColorScaleRule(start_type="num", start_value=-1, start_color="F8696B",
+                                                          mid_type="num", mid_value=0, mid_color="FFFFFF",
+                                                          end_type="num", end_value=1, end_color="5A8AC6"))
+        ws.freeze_panes = "D4"
+
+        # Grover curve: live closed form next to the reflection simulation
+        gw = b.solution_sheet("Grover curve")
+        gw.cell(1, 2, "Grover success probability by iteration count").font = Font(bold=True, size=13)
+        gw.cell(2, 2, "θ").font = Font(bold=True)
+        gw.cell(2, 3, f"=ASIN(SQRT({G_MARKED}/2^{G_Q}))")
+        sheets.add_name(b.wb, "Theta", gw, "$C$2")
+        sheets.set_widths(gw, {1: 2, 2: 6, 3: 16, 4: 18})
+        grov = grover_reflection(G_Q, d["marked"], G_MAX_R)
+        for j, h in enumerate(["r", "P closed form", "P mirror sim"]):
+            hc = gw.cell(4, 2 + j, h)
+            hc.font, hc.fill = Font(bold=True, color="FFFFFF"), fill("305496")
+        for r_ in range(G_MAX_R + 1):
+            gw.cell(5 + r_, 2, r_)
+            gw.cell(5 + r_, 3, f"=SIN((2*B{5 + r_}+1)*Theta)^2").number_format = "0.0000"
+            gw.cell(5 + r_, 4, round(grov[r_], 6)).number_format = "0.0000"
+        ch = LineChart()
+        ch.title, ch.y_axis.title, ch.x_axis.title = "P(success) vs r", "probability", "iterations r"
+        ch.add_data(Reference(gw, min_col=4, min_row=4, max_row=5 + G_MAX_R), titles_from_data=True)
+        ch.set_categories(Reference(gw, min_col=2, min_row=5, max_row=5 + G_MAX_R))
+        ch.height, ch.width = 9, 22
+        gw.add_chart(ch, "F4")
+
     return b, b.save(Path(outdir) / "qubit_quarry.xlsx")
 
 
@@ -312,4 +394,7 @@ if __name__ == "__main__":
     out = Path(paths["player"]).parent
     render.render_sheet(paths["player"], out / "circuit.png", sheet="Circuit", cell_range="A1:BC20", scale=2)
     render.render_sheet(paths["player"], out / "case.png", sheet="Case", cell_range="A1:K60", scale=1.3)
+    render.render_sheet(paths["solution"], out / "solution_key.png", sheet="Answer Key", scale=1.2)
+    render.render_sheet(paths["solution"], out / "solution_state.png", sheet="State trace", cell_range="A1:AN36", scale=1.5)
+    render.render_libreoffice(paths["solution"], out / "solution_grover.png", sheet="Grover curve")
     print({k: v["answer"] for k, v in builder.case.answer_key().items()})
