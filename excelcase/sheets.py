@@ -53,6 +53,9 @@ def write_paragraph(ws: Worksheet, row: int, column: int, text: str, width_cols:
     if chars_per_line is None:
         total_w = sum((ws.column_dimensions[col(c)].width or 8.43) for c in range(column, column + width_cols))
         chars_per_line = max(int(total_w * 1.1), 10)
+        f = (style or {}).get("font")
+        if f is not None and (f.b or (f.sz or 11) > 11):       # bold / large text is wider
+            chars_per_line = max(int(chars_per_line * 0.85 * 11 / (f.sz or 11)), 10)
     lines = sum(max(1, math.ceil(len(part) / chars_per_line)) for part in text.split("\n"))
     ws.row_dimensions[row].height = max(line_height, lines * line_height)
     return row + 1
