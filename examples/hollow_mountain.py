@@ -498,7 +498,7 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
         rs = b.solution_sheet("Route", "The fastest routes to lookouts A, B and C, drawn on the surface and cave "
                               "layers with a step-by-step cost table. Use it to check route costs and see where "
                               "mouths and passages are used.", gridlines=False)
-        rs.cell(1, 2, "Fastest routes: letters mark the squares each route uses (A red, B blue, C purple)").font = Font(bold=True, size=12)
+        rs.cell(1, 2, "Fastest routes: letters mark the squares each route uses (A red, B blue, C purple; shared squares dark, e.g. 'AC')").font = Font(bold=True, size=12)
         rs.cell(2, 2, "Surface").font = Font(bold=True); rs.cell(2, N + 5, "Caves").font = Font(bold=True)
         s_cv, c_cv = paint_surface(rs, d, top=4, left=2), paint_caves(rs, d, top=4, left=N + 5)
         colours = {"A": "C00000", "B": "0070C0", "C": "7030A0"}
@@ -513,16 +513,18 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
                 rows.append((name, k, "Surface" if node[0] == "S" else "Cave", lab(*node[1:]), labl or "start", step, cum))
                 canvas = s_cv if node[0] == "S" else c_cv
                 cell = canvas.cell(*node[1:])
-                cell.value = name
-                cell.font = Font(bold=True, color="FFFFFF", size=9)
-                cell.fill = fill(colours[name])
+                prior = cell.value if isinstance(cell.value, str) and set(cell.value) <= set("ABC") else ""
+                if name not in prior:
+                    cell.value = prior + name           # shared squares read e.g. "AC"
+                cell.font = Font(bold=True, color="FFFFFF", size=8 if len(cell.value) > 1 else 9)
+                cell.fill = fill(colours[cell.value[0]] if len(cell.value) == 1 else "404040")
         # CF would hide the letters on painted squares, so the route maps use static fills
         rs.conditional_formatting = ConditionalFormattingList()
         for i in range(N):
             for j in range(N):
                 for canvas, grid in ((s_cv, d["alt"]), (c_cv, d["cave"])):
                     cell = canvas.cell(i, j)
-                    if cell.value not in ("A", "B", "C"):
+                    if not (isinstance(cell.value, str) and cell.value and set(cell.value) <= set("ABC")):
                         if canvas is s_cv:
                             a = grid[i][j]
                             cell.fill = fill("2E75B6") if a == 0 else fill(_scale_hex(a))
