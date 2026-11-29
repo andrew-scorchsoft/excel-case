@@ -46,6 +46,8 @@ class Question:
     # Rubric wrong-answer map: plausible mistakes -> callable(ctx) giving the answer that mistake produces.
     # Each must differ from the key and from each other (else the data doesn't test that rule).
     misreadings: dict[str, Callable[["CaseContext"], Any]] = field(default_factory=dict)
+    # plausibility light next to the answer: None = automatic (whole numbers / long text with big answer spaces)
+    sanity: bool | None = None
     solution_formula: str | None = None       # display-only formula for the solution (may use LAMBDA/LET etc.)
 
     def solve(self, ctx: "CaseContext") -> Any:
@@ -97,6 +99,7 @@ class Level:
     bonus: bool = False
     story_beat: str = ""                      # flavour: what's happening in the story as this level opens
     breadcrumb: str = ""                      # teaser shown after the level: the pull towards the next one
+    par_minutes: float | None = None          # suggested pace; None = time limit × level share of points
 
     def q(self, *args, **kwargs) -> Question:
         """Fluent helper: level.q("L1Q1", "How many ...?", solver=...)."""
@@ -125,6 +128,11 @@ class Case:
     hook: str = ""                            # one irresistible line: why should I care?
     mission: list[str] = field(default_factory=list)   # plain-language "what you must do", no puzzles here
     epilogue: str = ""                        # teaser after the last level (sequel, twist, next case)
+    cast: list[tuple[str, str, str]] = field(default_factory=list)    # (icon, name, one-line role)
+    glossary: dict[str, str] = field(default_factory=dict)            # term -> plain-English meaning
+    # season meta-puzzle: (question id, target letter, position, word length). The case prints an offset so
+    # that (answer value + offset) MOD 26 gives the target letter; letters across a season spell a word.
+    codex: tuple[str, str, int, int] | None = None
     levels: list[Level] = field(default_factory=list)
     time_limit_minutes: int = 30
     total_points: int = 1000
@@ -172,6 +180,19 @@ class Case:
                                  answer_type=q.answer_type, points=q.points,
                                  tolerance=q.tolerance, case_sensitive=q.case_sensitive)
         return key
+
+
+def codex_value(answer: Any) -> int:
+    """Number used by the season codex and plausibility lights: the answer itself, or for text the
+    position-weighted letter sum Σ position × value (A=1 … Z=26), so reorderings (finishing orders!) differ."""
+    if isinstance(answer, (int, float)) and not isinstance(answer, bool):
+        return int(round(answer))
+    letters = [ch for ch in str(answer).upper() if "A" <= ch <= "Z"]
+    return sum((k + 1) * (ord(ch) - 64) for k, ch in enumerate(letters))
+
+
+def codex_offset(answer: Any, letter: str) -> int:
+    return (ord(letter.upper()) - 65 - codex_value(answer)) % 26
 
 
 def _split(total: int, weights: list[int]) -> list[int]:

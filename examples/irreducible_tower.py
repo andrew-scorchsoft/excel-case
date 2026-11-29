@@ -102,7 +102,7 @@ def make_case(seed: int = 30) -> Case:
     d = generate(seed)
     stairs = d["stairs"]
     case = Case(
-        title="The Irreducible Tower", seed=seed, author="excelcase demo",
+        title="The Irreducible Tower", seed=seed,
         tagline="Take the stairs where you must. Take the lift where you can.",
         hook="The Builder says there is no faster way to know floor one trillion than to build every floor "
              "beneath it. It is right about some floors and badly wrong about others.",
@@ -230,8 +230,9 @@ def make_case(seed: int = 30) -> Case:
                     breadcrumb="At the very top, a crown of 15 lights spins in a ring. It has been spinning for a "
                                "very long time.")
     l5.q("L5Q1", "Add up the sensor IDs of every probe that is lit.", lambda c: sum(lit_ids),
-         example="sensor (floor 4, offset 0) is lit and (floor 4, offset 2) is dark. On floor 3, offsets −3, −1, 1 "
-                 "and 3 are all lit.",
+         example=(f"sensor (floor 4, offset 4) is {'lit' if lucas_lit(4, 4) else 'dark'} and (floor 4, offset 0) is "
+                  f"{'lit' if lucas_lit(4, 0) else 'dark'}. On floor 3 the lit offsets are "
+                  f"{', '.join(str(x) for x in range(-3, 4) if lucas_lit(3, x))}."),
          explanation=("Apply the engineer's note to the binary digits of the floor: starting from the single light, each "
                       "1-bit 2^j of t copies the pattern to ±2^j. So cell (t, x) is lit iff x is a sum of ±2^j over "
                       "t's 1-bits, i.e. t + x is even and k = (t + x)/2 uses only t's 1-bits: BITAND(k, t) = k "
@@ -266,8 +267,9 @@ def make_case(seed: int = 30) -> Case:
          misreadings={"floor of first repeat instead of cycle length": lambda c: mu + lam})
     CT = d["crown_target"]
     l6.q("L6Q2", f"What is the checksum of Crown floor {CT:,}?", lambda c: checksum(floor_at(c0, 30, CT)),
-         example=f"checkpoint: floor 1,000 has checksum {checksum(floor_at(c0, 30, 1000))}. (The target floor has 15 "
-                 "digits, which Excel holds exactly.)",
+         example=f"checkpoint: floor 1,000 has checksum {checksum(floor_at(c0, 30, 1000))}. The loop doesn't necessarily "
+                 "start at floor 0: a few hundred lead-in floors may come first. (Tip: for MOD of very big numbers, "
+                 "n − d·INT(n/d) always works; MOD can return #NUM! in some Excel versions.)",
          explanation=lambda c: (f"Floor {CT:,} = floor {mu} + (({CT:,} − {mu}) MOD {lam}) = floor "
                                 f"{mu + (CT - mu) % lam}, which you already built. Careful: {CT:,} MOD {lam} = "
                                 f"{CT % lam} lands *before* the loop starts, so you can't skip the lead-in."),
@@ -283,6 +285,14 @@ def make_case(seed: int = 30) -> Case:
         explanation="BIN → decimal with SUMPRODUCT(bits, 2^(31 − floor)). The wrap can't reach the centre before floor 31.",
         misreadings={"floor 1 as least significant bit": lambda c: int("".join(map(str, centre[::-1])), 2)})
 
+    case.cast = [("🏗️", "The Builder", "adds one floor per tick, forever, and insists there are no shortcuts"),
+                 ("🛗", "The lift engineer", "left a note that says otherwise"),
+                 ("🧑‍🔬", "You", "hired to read floors nobody will ever build")]
+    case.glossary = {"Floor": "one row of 63 lights; floor f+1 is made from floor f by the zone's rule number.",
+                     "Rule number": "0–255; its 8 binary digits say which 3-light patterns turn a light on.",
+                     "Checksum": "add up the column numbers of the lit cells: one number per floor.",
+                     "Loop (cycle)": "once a finite zone repeats a floor, it repeats the same floors forever."}
+    case.codex = ("L6Q2", "D", 5, 6)
     case.design_notes = {
         "Concept": ("Stephen Wolfram's computational irreducibility as a game: some systems have no shortcut, and "
                     "you must simulate every step. Others hide 'pockets of reducibility'. The tower makes that "
@@ -414,7 +424,8 @@ def build(seed: int = 30, outdir: str | Path = "out/irreducible_tower"):
     sk.cell(1, 2, "SKYLINE – four rules, 32 floors each, floor 0 at the bottom (sketches, not your zones)").font = Font(bold=True, size=12)
     r = gen.rng(seed + 99)
     one = [0] * 65; one[32] = 1
-    sketches = [("Rule 30 from one light", run(one, 30, 31, wrap=False), LIT["stairs"]),
+    two = [0] * 65; two[20] = two[44] = 1          # NOT the Stairwell's start (red team: identical sketch leaked answers)
+    sketches = [("Rule 30 from two lights", run(two, 30, 31, wrap=False), LIT["stairs"]),
                 ("Rule 90 from one light", run(one, 90, 31, wrap=False), LIT["lift"]),
                 ("Rule 184 from random traffic", run([1 if r.random() < 0.4 else 0 for _ in range(65)], 184, 31), LIT["traffic"]),
                 ("Rule 110 from one light", run([0] * 64 + [1], 110, 31, wrap=False), LIT["plaque"])]
@@ -507,7 +518,8 @@ def build(seed: int = 30, outdir: str | Path = "out/irreducible_tower"):
 if __name__ == "__main__":
     from excelcase import render, validate
     print(complexity_report().table(), "\n")
-    seed = int(sys.argv[1]) if len(sys.argv) > 1 else 30
+    from excelcase.event import seed_from_argv
+    seed = seed_from_argv(sys.argv, 30)
     builder, paths = build(seed)
     print(validate.full_check(builder, paths, make_case=make_case, formulas=True))
     out = Path(paths["player"]).parent

@@ -197,7 +197,7 @@ def make_case(seed: int = 3) -> Case:
     cands = [i for i in range(2 ** N_Q) if final[i] < -0.05] or [i for i in range(2 ** N_Q) if abs(final[i]) > 0.05]
     d["amp_probe"] = cands[d["amp_probe"] % len(cands)]
     case = Case(title="Qubit Quarry", tagline="Five qubits, one circuit, and a needle in a million haystacks.",
-                seed=seed, author="excelcase demo",
+                seed=seed,
                 hook="BERTHA-Q, the world's first quantum mining drill, crashed mid-shift. Nobody knows "
                      "where she was about to dig, and she was about to dig.",
                 story=("Granite & Sons Quarry spent the pension fund on BERTHA-Q, a drill that 'feels' for gems with "
@@ -304,13 +304,13 @@ def make_case(seed: int = 3) -> Case:
                     "then repeat the listed round r times. BERTHA has 16 drill heads: qubits "
                     f"q{G_D}–q{G_Q - 1} say which head a seam belongs to, and her amplifier (the H/X/MCZ part of a "
                     f"round) works inside a head, on qubits q0–q{G_D - 1} only. Success = total probability of the "
-                    "marked (gem) indices.",
+                    "marked (gem) indices. A seam's drill head is INT(index / 65,536).",
                     story_beat="Each 'amplify' round nudges probability from rock towards gems. Too few and BERTHA "
                                "digs rubble. Too many and the gems fade back into rock.")
     RQ = max(range(5, 60), key=lambda k: abs(grov[k] - textbook[k]))      # where the textbook answer is most wrong
     l5.q("L5Q1", f"What is the success probability after r = {RQ} rounds? (4 dp)",
          lambda c: round(grov[RQ], 4), tolerance=0.00006,
-         example=f"after r = 0 it is {G_MARKED}/{2 ** G_Q:,} = {grov[0]:.7f}; after r = 1 it is {grov[1]:.7f}; after r = 10 it is {grov[10]:.4f}.",
+         example=f"after r = 0 it is {G_MARKED}/{2 ** G_Q:,} = {grov[0]:.7f}; after r = 1 it is {grov[1]:.7f}; after r = 10 it is {grov[10]:.4f}; after r = 100 it is {grov[100]:.4f}.",
          explanation=(f"Running it gate by gate (about {4 * G_D + 2} gates on {2 ** G_Q:,} amplitudes per round, for hundreds of rounds) "
                       "takes longer than the whole case. Insight: "
                       f"the amplifier acting on q0–q{G_D - 1} is H·X·MCZ·X·H, which maps every amplitude a → 2·mean − a "
@@ -329,10 +329,18 @@ def make_case(seed: int = 3) -> Case:
 
     b = case.level(99, "Overshoot", "Find when extra rounds start to hurt.", bonus=True, points=50)
     l = next(rr for rr in range(best + 1, G_MAX_R + 1) if grov[rr] < grov[best] / 2)
-    b.q("B1", "What is the first r after that peak where the success probability falls below half of its peak value?",
+    b.q("B1", "What is the first r after the L5Q2 peak where the success probability falls below half of that peak value?",
         lambda c: l,
         explanation=lambda c: f"Grover overshoots: past the peak the blocks rotate away again. P(r) first drops below "
                               f"{grov[best] / 2:.5f} at r = {l}.")
+    case.cast = [("🛠️", "BERTHA-Q", "the quantum drill, frozen mid-dig"),
+                 ("🪨", "Granite & Sons", "a quarry that spent the pension fund on her"),
+                 ("🧑‍🔧", "You", "the only one who stayed late")]
+    case.glossary = {"Amplitude": "one number per basis index; it can be negative. Probability = amplitude².",
+                     "Basis index": "a whole number 0…2ⁿ−1; its binary digits are the qubits (qubit 0 = last digit).",
+                     "Gate": "one step of the program; it rewrites the list of amplitudes by a stated rule.",
+                     "BITAND / BITXOR": "Excel functions that combine the binary digits of two numbers."}
+    case.codex = ("L5Q2", "M", 3, 6)
     case.design_notes = {
         "Fair difficulty": [
             "Every gate is defined as index arithmetic on the Case sheet, with no physics knowledge needed and no "
@@ -527,7 +535,8 @@ def build(seed: int = 3, outdir: str | Path = "out/qubit_quarry"):
 if __name__ == "__main__":
     from excelcase import render, validate
     print(complexity_report().table(), "\n")
-    seed = int(sys.argv[1]) if len(sys.argv) > 1 else 3
+    from excelcase.event import seed_from_argv
+    seed = seed_from_argv(sys.argv, 3)
     builder, paths = build(seed)
     print(validate.full_check(builder, paths, make_case=make_case, formulas=False))
     out = Path(paths["player"]).parent

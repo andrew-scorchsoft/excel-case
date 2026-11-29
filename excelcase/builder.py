@@ -104,13 +104,20 @@ class CaseBuilder:
         if case.author:
             meta += f"   |   Author: {case.author}"
         ws.cell(r, 2, meta).font = Font(name=t.font, size=10, color=t.muted)
-        r += 2
+        self._progress_row = r + 1                    # live progress meter, filled once answers exist
+        r += 3
 
         if case.hook:
             ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=last)
             apply(ws.cell(r, 2, case.hook), font=Font(name=t.font, size=14, bold=True, italic=True, color=t.accent),
                   alignment=WRAP)
             ws.row_dimensions[r].height = 22 * max(1, -(-len(case.hook) // 95))
+            r += 2
+        if case.cast:
+            ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=last)
+            cast = "     ".join(f"{icon} {name}: {role}" for icon, name, role in case.cast)
+            apply(ws.cell(r, 2, "Cast:  " + cast), font=Font(name=t.font, size=10, color="404040"), alignment=WRAP)
+            ws.row_dimensions[r].height = 16 * max(1, -(-len(cast) // 120))
             r += 2
         if case.story:
             banner(ws, r, "The story", 2, last, t); r += 1
@@ -123,12 +130,25 @@ class CaseBuilder:
                 r = write_paragraph(ws, r, 2, f"{k}.  {item}", last - 1,
                                     style=dict(font=Font(name=t.font, size=11, bold=True, color=t.text), alignment=WRAP))
             r += 1
+        data_sheets = [n for n in self.data_sheets if n not in self.solution_sheets]
+        if data_sheets:
+            banner(ws, r, "Sheets in this case (click to jump; ↩ in each sheet's top-left corner brings you back)", 2, last, t); r += 1
+            for k, name in enumerate(data_sheets):
+                c = ws.cell(r + k // 4, 2 + 2 * (k % 4) + (1 if k % 4 else 0), f"▸ {name}")
+                c.hyperlink = f"#'{name}'!A1"
+                c.font = Font(name=t.font, color="0563C1", underline="single")
+            r += (len(data_sheets) + 3) // 4 + 1
         if case.rules:
             banner(ws, r, "Rules", 2, last, t); r += 1
             for rule in case.rules:
                 r = write_paragraph(ws, r, 2, f"•  {rule}", last - 1)
             r += 1
 
+        if case.glossary:
+            banner(ws, r, "Words used in this case", 2, last, t); r += 1
+            for term, meaning in case.glossary.items():
+                r = write_paragraph(ws, r, 2, f"{term}: {meaning}", last - 1)
+            r += 1
         # scoring overview
         banner(ws, r, "Scoring", 2, last, t); r += 1
         for j, h in enumerate(["Level", "Title", "", "", "", "", "", "", "Questions", "Points"]):
@@ -146,7 +166,9 @@ class CaseBuilder:
         for lv in case.levels:
             pts = sum(q.points for q in lv.questions)
             label = "Bonus" if lv.bonus else f"Level {lv.number}"
-            banner(ws, r, f"{label} – {lv.title}   ({pts} pts)", 2, last, t); r += 1
+            par = lv.par_minutes if lv.par_minutes is not None else (
+                case.time_limit_minutes * pts / max(1, sum(q.points for q in case.questions if not self._is_bonus(q))))
+            banner(ws, r, f"{label} – {lv.title}   ({pts} pts · par {max(1, round(par))} min)", 2, last, t); r += 1
             if lv.story_beat:
                 r = write_paragraph(ws, r, 2, lv.story_beat.strip(), last - 1,
                                     style=dict(font=Font(name=t.font, italic=True, color="595959"),
@@ -168,9 +190,10 @@ class CaseBuilder:
             r += 1
         if case.epilogue:
             banner(ws, r, "Epilogue", 2, last, t); r += 1
-            r = write_paragraph(ws, r, 2, case.epilogue.strip(), last - 1,
-                                style=dict(font=Font(name=t.font, italic=True, color="595959"),
-                                           fill=fill(t.accent_light), alignment=WRAP))
+            for para in case.epilogue.strip().split("\n\n"):
+                r = write_paragraph(ws, r, 2, para.strip(), last - 1,
+                                    style=dict(font=Font(name=t.font, italic=True, color="595959"),
+                                               fill=fill(t.accent_light), alignment=WRAP))
         ws.freeze_panes = "A2"
 
     def _render_question(self, ws: Worksheet, r: int, q: Question) -> int:
@@ -188,14 +211,73 @@ class CaseBuilder:
             write_paragraph(ws, r, _PROMPT_FIRST, f"Example: {q.example}", _PROMPT_COLS, style=t.example())
         fh = ws.cell(r, _ANS_COL, q.format_hint())
         apply(fh, font=Font(name=t.font, size=8, italic=True, color=t.muted), alignment=Alignment(horizontal="center", vertical="top"))
+        light = self._sanity_formula(q, a.coordinate)
+        if light:
+            lc = ws.cell(r, _PTS_COL, light)
+            apply(lc, font=Font(name=t.font, size=8, bold=True, color="7F7F7F"), alignment=Alignment(horizontal="center", vertical="top"))
         return r + 1
+
+    def _sanity_formula(self, q: Question, ref: str) -> str | None:
+        """Plausibility light: compares a 1-in-7 fingerprint of the typed answer with the key's. It rules out
+        6 of 7 wrong answers but never confirms one. Only for answers with big answer spaces (never helps guessers)."""
+        from .model import codex_value
+        ans = q.solve(self.case.ctx)
+        auto = (q.answer_type == "number" and not q.tolerance and isinstance(ans, (int, float))
+                and float(ans).is_integer() and abs(ans) >= 1000) or (q.answer_type == "text" and len(str(ans)) >= 6)
+        if not (q.sanity if q.sanity is not None else auto):
+            return None
+        k = codex_value(ans) % 7
+        if q.answer_type == "number":
+            val = f"MOD(ROUND({ref},0),7)"
+        else:
+            # position-weighted letter sum of the letters only (separators ignored), like codex_value
+            ch = f'MID(UPPER({ref}),ROW(INDIRECT("1:"&LEN({ref}))),1)'
+            isl = f'(({ch}>="A")*({ch}<="Z"))'
+            pos = f'MMULT(--(ROW(INDIRECT("1:"&LEN({ref})))>=TRANSPOSE(ROW(INDIRECT("1:"&LEN({ref}))))),{isl})'
+            val = f'MOD(SUMPRODUCT({pos}*{isl}*(CODE({ch})-64)),7)'
+        return f'=IF({ref}="","",IF(ISERROR({val}),"✗ check",IF({val}={k},"✓ plausible","✗ check")))'
+
+    def _render_progress(self) -> None:
+        ws, t = self.case_ws, self.theme
+        cells = [self.answer_cells[q.id] for q in self.case.questions]
+        n = len(cells)
+        cnt = "+".join(f'({c}<>"")' for c in cells)
+        ws.merge_cells(start_row=self._progress_row, start_column=2, end_row=self._progress_row, end_column=_HOW_COL - 1)
+        c = ws.cell(self._progress_row, 2, f'="Progress  "&REPT("■",{cnt})&REPT("□",{n}-({cnt}))&"  "&({cnt})&" / {n} answered"')
+        c.font = Font(name=t.font, size=11, bold=True, color=t.accent)
+
+    def _add_back_links(self) -> None:
+        for name, ws in self.data_sheets.items():
+            if ws["A1"].value in (None, ""):
+                ws["A1"].value = "↩"
+                ws["A1"].hyperlink = f"#'{self.case_ws.title}'!A1"
+                ws["A1"].font = Font(color="0563C1", bold=True)
 
     # ---- output -----------------------------------------------------------------
     def build(self) -> Workbook:
         self.case.assign_points()
+        self._apply_codex()
         self._render_case_sheet()
+        self._render_progress()
+        self._add_back_links()
         self.wb.active = 0
         return self.wb
+
+    def _apply_codex(self) -> None:
+        """Season meta-puzzle: append the codex instruction to the epilogue."""
+        from .model import codex_offset
+        if not self.case.codex:
+            return
+        qid, letter, pos, length = self.case.codex
+        q = next(q for q in self.case.questions if q.id == qid)
+        off = codex_offset(q.solve(self.case.ctx), letter)
+        how = ("your answer" if q.answer_type == "number" else
+               "Σ position × letter value of your answer (A = 1 … Z = 26; e.g. CAB = 1×3 + 2×1 + 3×2 = 11)")
+        self.case.ctx.extra["codex_offset"] = off
+        self.case.epilogue = (self.case.epilogue + ("\n\n" if self.case.epilogue else "") +
+                              f"SEASON CODEX: take {how} to {qid}, add {off}, and find the remainder after dividing "
+                              f"by 26 (0 = A, 1 = B, …, 25 = Z). That is letter {pos} of {length} of this season's "
+                              f"secret word. Collect all {length} letters across the season's cases.")
 
     def save(self, path: str | Path, solution: bool = True, key: bool = True) -> dict[str, Path]:
         path = Path(path)
@@ -289,8 +371,42 @@ class CaseBuilder:
         # 4. designer's worked-solution steps
         for step in self._solution_steps:
             step(self)
-        # 5. design notes (after the steps so every worked sheet's purpose is known)
+        # 5. broadcast notes for commentators / streamers
+        self._render_broadcast_notes(answers)
+        # 6. design notes (after the steps so every worked sheet's purpose is known)
         self._render_design_notes()
+
+    def _render_broadcast_notes(self, answers: dict) -> None:
+        t, ctx = self.theme, self.case.ctx
+        name = "Broadcast notes"
+        bn = self.wb.create_sheet(name)
+        bn.sheet_properties.tabColor = "C00000"
+        self.solution_sheets.append(name)
+        self.solution_purposes[name] = ("A one-page commentator's guide: per level the par time, the moment to watch "
+                                        "for, and which solution visual to put on screen.")
+        hide_gridlines(bn)
+        set_widths(bn, {1: 2, 2: 8, 3: 24, 4: 8, 5: 70, 6: 30})
+        apply(bn.cell(1, 2, f"{self.case.title} – broadcast notes"), **t.title())
+        bn.row_dimensions[1].height = 32
+        heads = ["Level", "Title", "Par", "What to watch for", "Show on screen"]
+        for j, h in enumerate(heads):
+            apply(bn.cell(3, 2 + j, h), **t.header())
+        visuals = [n for n in self.solution_purposes if n not in ("Design Notes", "Answer Key", name)]
+        total = max(1, sum(q.points for q in self.case.questions if not self._is_bonus(q)))
+        r = 4
+        for lv in self.case.levels:
+            pts = sum(q.points for q in lv.questions)
+            par = lv.par_minutes if lv.par_minutes is not None else self.case.time_limit_minutes * pts / total
+            watch = (lv.story_beat + " ") if lv.story_beat else ""
+            first = lv.questions[0].explain(ctx) if lv.questions else ""
+            watch += ("Key move: " + first[:240] + ("…" if len(first) > 240 else "")) if first else ""
+            row = ["Bonus" if lv.bonus else lv.number, lv.title, f"{max(1, round(par))} min", watch,
+                   ", ".join(visuals) if lv is self.case.levels[-1] or lv.number >= 3 else "Case sheet"]
+            for j, v in enumerate(row):
+                c = bn.cell(r, 2 + j, v)
+                c.alignment = WRAP
+            bn.row_dimensions[r].height = max(30, 15 * -(-len(watch) // 80))
+            r += 1
 
     def _render_design_notes(self) -> None:
         from .model import DESIGN_SECTIONS, OPTIONAL_DESIGN_SECTIONS

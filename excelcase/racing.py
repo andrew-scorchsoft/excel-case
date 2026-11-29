@@ -32,7 +32,7 @@ class Racer:
                 "Skater": "Skater: speeds up normally on ice.",
                 "Slipstreamer": "Slipstreamer: slipstream gives +2 (not +1).",
                 "Rocket": "Rocket: boost pads give top speed + 3 (not + 2).",
-                "Hopper": "Hopper: jumps the lava ramp if their speed is 4 or more.",
+                "Hopper": "Hopper: may use the lava ramp (see the ramp rule).",
                 "": "No special ability."}[self.ability]
 
 

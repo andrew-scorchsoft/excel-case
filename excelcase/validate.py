@@ -62,17 +62,41 @@ class Report:
 
 
 # ---- answer comparison --------------------------------------------------------------
+_NUM_RE = None
+
+
 def _to_number(v: Any) -> float | None:
+    """Lenient but safe number parsing: Unicode minus, accounting (parentheses), thousands commas,
+    trailing %, currency symbols and surrounding spaces are accepted; underscores and other junk are not."""
+    import re
     if isinstance(v, bool):
         return None
     if isinstance(v, (int, float)):
         return float(v)
-    if isinstance(v, str):
-        try:
-            return float(v.strip().replace(",", ""))
-        except ValueError:
-            return None
-    return None
+    if not isinstance(v, str):
+        return None
+    t = v.strip().replace("\u2212", "-").replace("\u00a0", "").replace(" ", "")
+    neg = t.startswith("(") and t.endswith(")")
+    if neg:
+        t = t[1:-1]
+    pct = t.endswith("%")
+    t = t.rstrip("%").lstrip("$£€")
+    if not re.fullmatch(r"[-+]?(\d{1,3}(,\d{3})+|\d*)(\.\d*)?([eE][-+]?\d+)?", t) or not re.search(r"\d", t):
+        return None
+    x = float(t.replace(",", ""))
+    x = -x if neg else x
+    return x / 100 if pct else x
+
+
+def _norm_text(x: Any, key: str) -> str:
+    s = str(int(x)) if isinstance(x, float) and x.is_integer() else str(x)
+    s = s.strip()
+    if key.isalnum():                       # IDs, codes, orders: ignore separators people naturally type
+        import re
+        s = re.sub(r"[\s\-_.,'\"/|]+", "", s)
+        if key.isdigit() and s.isdigit() and len(s) < len(key):
+            s = s.zfill(len(key))           # a numeric cell dropped the leading zeros (e.g. 01101110)
+    return s
 
 
 def answers_match(expected: Any, got: Any, answer_type: str = "number", tolerance: float = 0.0,
@@ -83,10 +107,11 @@ def answers_match(expected: Any, got: Any, answer_type: str = "number", toleranc
         e, g = _to_number(expected), _to_number(got)
         if e is None or g is None:
             return False
-        return abs(e - g) <= max(tolerance, 1e-9 * max(1.0, abs(e)))
-    e, g = str(expected).strip(), str(got).strip()
-    if isinstance(got, float) and got.is_integer():
-        g = str(int(got))
+        if not tolerance and float(e).is_integer():
+            return float(g) == float(e)      # whole numbers must match exactly (no hidden relative slack)
+        return abs(e - g) <= max(tolerance, 1e-12) + 1e-12
+    e = str(expected).strip()
+    g = _norm_text(got, e)
     return e == g if case_sensitive else e.casefold() == g.casefold()
 
 
@@ -129,6 +154,20 @@ def validate_case(case: Case) -> Report:
             rep.add("warning", "no-breadcrumb", f"level {lv.number} has no breadcrumb leading to the next")
     if not case.epilogue:
         rep.add("info", "no-epilogue", "no epilogue/teaser after the final level")
+    from .event import PRACTICE_SEED_LIMIT
+    if case.seed is not None and abs(case.seed) < PRACTICE_SEED_LIMIT:
+        rep.add("warning", "practice-seed", f"seed {case.seed} is small: fine for practice, but anyone with the generator "
+                "can regenerate the key. For a live event build with a secret seed (`python examples/<case>.py event`).")
+    if case.codex:
+        from .model import codex_offset, codex_value
+        qid, letter, pos, length = case.codex
+        q = next((q for q in case.questions if q.id == qid), None)
+        if q is None:
+            rep.add("error", "codex", f"codex question {qid} does not exist")
+        else:
+            off = codex_offset(q.solve(case.ctx), letter)
+            if chr(65 + (codex_value(q.solve(case.ctx)) + off) % 26) != letter.upper():
+                rep.add("error", "codex", "codex arithmetic does not produce the target letter")
     for q in case.questions:
         if not q.prompt.strip():
             rep.add("error", "empty-prompt", f"{q.id} has no prompt")
@@ -379,31 +418,54 @@ class GradeResult:
         return "\n".join(lines)
 
 
-def read_answers(path: str | Path, recalc_if_needed: bool = True) -> dict[str, Any]:
-    """Read ANS_* defined names from a workbook (computing formulas if no cached values)."""
-    wb_f = load_workbook(path)
-    wb_v = load_workbook(path, data_only=True)
+def read_answers(path: str | Path, recalc_if_needed: bool = True, cells: dict[str, str] | None = None,
+                 recalc_timeout: int = 60) -> dict[str, Any]:
+    """Read submitted answers. With ``cells`` ({qid: "Sheet!A1"} from the key) the fixed answer cells are read and
+    player-editable defined names are ignored (they can be repointed). Every read is crash-proof: anything odd
+    just counts as no answer. Formulas without cached values are recalculated (do this sandboxed, offline)."""
+    try:
+        wb_f = load_workbook(path)
+        wb_v = load_workbook(path, data_only=True)
+    except Exception:  # noqa: BLE001 - unreadable submission scores zero
+        return {}
+    targets: dict[str, tuple[str, str]] = {}
+    if cells:
+        for qid, ref in cells.items():
+            sheet, coord = ref.rsplit("!", 1)
+            targets[qid] = (sheet.strip("'"), coord.replace("$", ""))
+    else:
+        for name in list(wb_f.defined_names):
+            if name.startswith("ANS_"):
+                try:
+                    sheet, coord = next(iter(wb_f.defined_names[name].destinations))
+                    targets[name[4:]] = (sheet, coord.replace("$", ""))
+                except Exception:  # noqa: BLE001
+                    continue
     out, need_recalc = {}, False
-    for name in wb_f.defined_names:
-        if not name.startswith("ANS_"):
-            continue
-        for sheet, coord in wb_f.defined_names[name].destinations:
-            coord = coord.replace("$", "")
+    for qid, (sheet, coord) in targets.items():
+        try:
             v = wb_v[sheet][coord].value
             f = wb_f[sheet][coord].value
-            if v is None and isinstance(f, str) and f.startswith("="):
-                need_recalc = True
-            out[name[4:]] = v
+        except Exception:  # noqa: BLE001 - missing sheet, range instead of a cell, …
+            out[qid] = None
+            continue
+        if v is None and isinstance(f, str) and f.startswith("="):
+            need_recalc = True
+        out[qid] = v
     if need_recalc and recalc_if_needed:
         from .recalc import recalculate
-        with tempfile.TemporaryDirectory() as tmp:
-            return read_answers(recalculate(path, Path(tmp) / "g.xlsx"), recalc_if_needed=False)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                return read_answers(recalculate(path, Path(tmp) / "g.xlsx"), recalc_if_needed=False, cells=cells)
+        except Exception:  # noqa: BLE001 - a submission must never break the grading run
+            return out
     return out
 
 
 def grade(submission: str | Path, key_path: str | Path) -> GradeResult:
-    key = json.loads(Path(key_path).read_text())["answers"]
-    got = read_answers(submission)
+    doc = json.loads(Path(key_path).read_text())
+    key = doc["answers"]
+    got = read_answers(submission, cells=doc.get("meta", {}).get("answer_cells"))
     per, score, max_score = {}, 0, 0
     for qid, spec in key.items():
         ok = answers_match(spec["answer"], got.get(qid), spec["answer_type"], spec["tolerance"],

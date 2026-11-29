@@ -429,3 +429,60 @@ def test_shortcut_routes_and_corners():
     assert at_fork(t.route(fast)) and not at_fork(t.route(grippy))
     res = race(t, [fast, grippy], ["F", "G"], laps=2)
     assert res.lap_length["G"] < res.lap_length["F"]
+
+
+# ---- tester / red-team regressions ---------------------------------------------------------------
+def test_grader_exact_integers_and_fair_formats():
+    m = validate.answers_match
+    assert not m(54488234131456, 54488234131456 + 54000, "number")       # no hidden relative slack
+    assert not m(445, "4_45", "number")
+    assert m(-0.0901, "−0.0901", "number", 6e-5) and m(-0.0901, "(0.0901)", "number", 6e-5)
+    assert m(0.3647, "36.47%", "number", 6e-5) and m(1234, "1,234", "number")
+    assert m("KIPZBTMR", "K-I-P-Z-B-T-M-R", "text") and m("01101110", 1101110, "text")
+
+
+def test_grader_survives_hostile_submission(tmp_path):
+    from openpyxl import load_workbook
+    from openpyxl.workbook.defined_name import DefinedName
+    b, paths = build_tiny(tmp_path)
+    wb = load_workbook(paths["solution"])
+    wb.defined_names["ANS_L1Q1"] = DefinedName("ANS_L1Q1", attr_text="'Nope'!$A$1")     # repointed name
+    wb.defined_names["ANS_L2Q1"] = DefinedName("ANS_L2Q1", attr_text="'Case'!$A$1:$B$2")
+    wb.save(tmp_path / "hostile.xlsx")
+    g = validate.grade(tmp_path / "hostile.xlsx", paths["key"])                # must not crash
+    assert g.score == g.max_score                                             # fixed cells from the key are used
+
+
+def test_practice_seed_warning():
+    assert any(i.code == "practice-seed" for i in validate.validate_case(tiny_case()).issues)
+    from excelcase.event import event_seed, seed_from_argv
+    assert event_seed() >= 0 and seed_from_argv(["x"], 7) == 7 and seed_from_argv(["x", "9"], 7) == 9
+
+
+def test_codex_spells_season_word():
+    import importlib
+    from excelcase.model import codex_value
+    season = [("treasure_map", 7), ("vector_vault", 11), ("qubit_quarry", 3), ("hollow_mountain", 21),
+              ("irreducible_tower", 30), ("grid_prix", 5)]
+    letters = {}
+    for mod, seed in season:
+        if mod == "vector_vault":
+            continue                                    # large build; covered by its own example run
+        c = importlib.import_module(mod).make_case(seed)
+        qid, letter, pos, _ = c.codex
+        b = CaseBuilder(c); b._apply_codex()
+        val = codex_value(next(q for q in c.questions if q.id == qid).solve(c.ctx))
+        letters[pos] = chr(65 + (val + c.ctx.extra["codex_offset"]) % 26)
+X
+
+
+def test_position_weighted_fingerprint():
+    from excelcase.model import codex_value
+    assert codex_value("CAB") == 11 and codex_value("TBK") != codex_value("BTK")
+
+
+def test_tower_examples_are_computed_not_handwritten():
+    import irreducible_tower as it
+    c = it.make_case(30)
+    ex = next(q for q in c.questions if q.id == "L5Q1").example
+    assert "(floor 4, offset 4) is lit" in ex and "(floor 4, offset 0) is dark" in ex

@@ -190,22 +190,40 @@ def generate(seed: int) -> dict:
     else:
         raise RuntimeError("no valid island for this seed")
     # Part 2: the crystal cloud
-    yaws = [r.randint(60, 110), r.randint(150, 210), r.randint(240, 300)]
-    pitches = [r.randint(5, 25) for _ in range(3)]
-    words = r.sample(WORDS, 3)
-    d["cams"] = [replace(BASE_CAM, yaw=y, pitch=p) for y, p in zip(yaws, pitches)]
-    d["words"] = words
-    # Panel fix (CS review): every camera angle depends on ONE key = costA·costB·costC, so a blind sweep can
-    # recover at most key MOD 360 / MOD 21, never an individual route cost. Pitch is keyed too (2-D search).
+    va, vb, vc = d["vantages"]
+    full = gen.dijkstra(("S", *d["start"]), neighbours_factory(d))[0]
+    hop = gen.dijkstra(("S", *d["start"]), neighbours_factory(d, unit=True))[0]
     key = d["costs"][0] * d["costs"][1] * d["costs"][2]
-    d["key"] = key
-    d["corrections"] = [(y - key) % 360 for y in yaws]
-    d["tilts"] = [(p - 5 - key) % 21 for p in pitches]
-    views = [(BASE_CAM, TEST_WORD), *zip(d["cams"], words)]
-    d["voxels"] = anamorphic_scene(views, r, n_noise=1200, n_decoys_per_view=110)
-    issues = check_scene(d["voxels"], views)
-    if issues:
-        raise RuntimeError(issues)
+    # Tester fix (sweep cheat): RED-HERRING word triples at the angles produced by the two most common mistakes
+    # (arriving at lookout A in the cave; counting steps instead of costs).
+    wrong_keys = [full[("C", *va)] * d["costs"][1] * d["costs"][2],
+                  hop[("S", *va)] * hop[("S", *vb)] * hop[("S", *vc)]]
+    wrong_keys = [k2 for k2 in wrong_keys if (k2 - key) % 360 or (k2 - key) % 21]
+    for attempt in range(120):
+        n_herring = max(0, len(wrong_keys) - attempt // 40)    # 2 herring triples, then 1, then none if crowded
+        yaws = [r.randint(60, 110), r.randint(150, 210), r.randint(240, 300)]
+        pitches = [r.randint(5, 25) for _ in range(3)]
+        words = r.sample(WORDS, 3)
+        cams = [replace(BASE_CAM, yaw=y, pitch=p) for y, p in zip(yaws, pitches)]
+        corrections = [(y - key) % 360 for y in yaws]
+        tilts = [(p - 5 - key) % 21 for p in pitches]
+        spare = [w for w in WORDS if w not in words]
+        r.shuffle(spare)
+        herrings = []
+        for k2 in wrong_keys[:n_herring]:
+            cams2 = [replace(BASE_CAM, yaw=(k2 + c) % 360, pitch=5 + (k2 + t) % 21) for c, t in zip(corrections, tilts)]
+            herrings.append((k2, cams2, [spare.pop() for _ in range(3)]))
+        views = [(BASE_CAM, TEST_WORD), *zip(cams, words), *[v for _, c2, ws in herrings for v in zip(c2, ws)]]
+        try:
+            voxels = anamorphic_scene(views, r, n_noise=1600, n_decoys_per_view=80, noise_radius=(7.5, 12.5))
+        except RuntimeError:
+            continue
+        if not check_scene(voxels, views):
+            break
+    else:
+        raise RuntimeError("could not build a crystal scene for this seed")
+    # every camera angle depends on ONE key = costA·costB·costC (panel fix: no per-cost leak)
+    d.update(cams=cams, words=words, key=key, corrections=corrections, tilts=tilts, herrings=herrings, voxels=voxels)
     key = list(range(1, 6)); r.shuffle(key)
     d["vault_key"] = key
     return d
@@ -226,7 +244,7 @@ def make_case(seed: int = 21) -> Case:
     route_c = route(d, ("S", *vc))[1]
 
     case = Case(
-        title="Shipwreck Cove II: The Hollow Mountain", seed=seed, author="excelcase demo",
+        title="Shipwreck Cove II: The Hollow Mountain", seed=seed,
         tagline="Climb, delve, slip through hidden passages – then look up.",
         hook="Three lookouts. Three words hidden in a cloud of crystals. You only see them if you stand in "
              "the right place and look exactly the right way.",
@@ -261,7 +279,7 @@ def make_case(seed: int = 21) -> Case:
             "NEAR ≤ D ≤ FAR and the pixel lies on the screen (1 ≤ U ≤ W, 1 ≤ V ≤ H). Constants are on the Viewport sheet.",
             "Fill the yellow U, V and Vis (1/0) columns on the Crystals sheet; the Viewport lights up by itself.",
             "Lookout key = (fastest cost to A) × (fastest cost to B) × (fastest cost to C). The Journal's "
-            "surveyor's tally (each cost MOD 5) lets you check each route on its own. For each lookout: "
+            "surveyor's tally ((A + B + C) MOD 5) is a quick check on your three costs. For each lookout: "
             "yaw = MOD(key + its bearing, 360) and pitch = 5 + MOD(key + its tilt, 21). Bearings and tilts are in the Journal.",
         ])
     case.ctx.data.update(d)
@@ -287,7 +305,7 @@ def make_case(seed: int = 21) -> Case:
     well = ("S", *d["well"])
     targets = [well] + [("S", *m) for m in sorted(d["mouths"]) if ("S", *m) in surf_only]
     l2.q("L2Q2", f"Add up the cheapest surface-only costs from ▶ to the old well ({lab(*d['well'])}) and to every "
-                 "cave mouth you can reach on foot (Journal).",
+                 "cave mouth you can reach on foot (Journal). Not every mouth can be reached on foot.",
          lambda c: sum(surf_only[t] for t in targets),
          example=f"the cheapest surface-only cost to the old well alone is {surf_only[well]}.",
          misreadings={"step counts instead of costs (plain BFS)": lambda c: sum(
@@ -311,7 +329,7 @@ def make_case(seed: int = 21) -> Case:
                                 f"cave) and relax both, plus mouth links. Fastest = {d['costs'][0]}. Route on the Route sheet."))
 
     l4 = case.level(4, "Secret ways", "Find the fastest routes to lookouts B and C (everything counts).", points=240,
-                    story_beat="Lookouts B and C have no shafts. The only ways up are the secret passages.",
+                    story_beat="Lookouts B and C have no shafts: they can only be reached through the one-way passages.",
                     breadcrumb="Standing on all three lookouts, you notice the crystals in the rock face glinting, "
                                "almost like letters...")
     l4.q("L4Q1", "What is the fastest route cost from ▶ to lookout B?", lambda c: d["costs"][1], answer_space=90,
@@ -332,12 +350,14 @@ def make_case(seed: int = 21) -> Case:
              answer_type="text",
              example="with yaw 0 and pitch 0 the viewport must read AHOY; use it to test your camera." if k == 0 else None,
              points=100,
+             misreadings={f"red herring for key {k2}": (lambda ws, kk: lambda c: ws[kk])(ws, k)
+                          for k2, _, ws in d["herrings"]},
              explanation=(lambda kk, nm: lambda c: (
                  f"Key = {d['costs'][0]}×{d['costs'][1]}×{d['costs'][2]} = {d['key']}. Yaw = MOD({d['key']} + "
                  f"{d['corrections'][kk]}, 360) = {d['cams'][kk].yaw:g}°, pitch = 5 + MOD({d['key']} + {d['tilts'][kk]}, 21) "
                  f"= {d['cams'][kk].pitch:g}°. Without the NEAR/FAR test, decoy crystals on the same sight-lines flood "
-                 f"the screen. If any route cost is wrong, every lookout faces noise, so the viewport checks Levels 3–4 "
-                 f"as a whole. See the Lookout sheet."))(k, name))
+                 f"the screen. If any route cost is wrong, every lookout faces noise, or worse, a red-herring word "
+                 f"planted for the most common mistakes. See the Lookout sheet."))(k, name))
 
     l5.q("L5Q4", "Write the three words as rows (A, B, C) of a 3×5 block of letters. Read the block column by column "
                  "(each column top to bottom), taking the columns in the order of the Journal's vault key. What is "
@@ -359,6 +379,15 @@ def make_case(seed: int = 21) -> Case:
         misreadings={"visit in order A, B, C": lambda c: grand_tour(d, fixed=("A", "B", "C"))[0],
                      "sum of the three separate fastest costs": lambda c: sum(d["costs"])})
 
+    case.cast = [("🧭", "You", "back from Shipwreck Cove with the castle's second chart"),
+                 ("🔭", "The three lookouts", "pillars too steep to climb"),
+                 ("💎", "The crystals", "glitter, unless you look from exactly the right spot")]
+    case.glossary = {"Altitude": "the number in each Surface square (0 = sea).",
+                     "Cave mouth": "a square where you can switch between the surface and the cave layer below.",
+                     "One-way passage": "a tunnel you can only travel in its listed direction.",
+                     "Yaw / pitch": "turning the camera left-right / tilting it up-down, in degrees.",
+                     "Clipping (NEAR..FAR)": "the camera only sees crystals at a depth between NEAR and FAR."}
+    case.codex = ("L5Q4", "B", 4, 6)
     case.design_notes = {
         "Concept": ("A sequel that uses the Shipwreck Cove map skills, then breaks the usual assumptions behind "
                     "grid pathfinding (flat, unweighted, 2D, local moves) and adds a 3D viewport that only shows "
@@ -388,6 +417,11 @@ def make_case(seed: int = 21) -> Case:
             "A known test view (AHOY at yaw 0) lets players debug the camera before trusting their route costs.",
         ],
         "Traps & alternative routes": [
+            "Tester round (sweep cheat): an automated yaw/pitch sweep scored by lit pixels found all three words "
+            "without routing. Fix: two red-herring triples at the angles of the two most common mistakes (cave "
+            "arrival at A; step counts instead of costs). Each is fully self-consistent, so a sweeper sees three "
+            "candidate triples and must do the routes to choose. Noise now fills the same distance band as the "
+            "words (no radius tell), and the tally only reveals (A+B+C) MOD 5.",
             "Exploration vs. leaks (panel fix): in v1 each yaw was 10×cost + a published correction, so a yaw sweep "
             "gave back the exact route costs and leaked L3–L4. Now all six angles come from ONE key = costA·costB·costC: "
             "a sweep can only reveal the key MOD 360 and MOD 21, never an individual cost, and a blind search must "
@@ -491,8 +525,8 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
     sheets.write_table(jn, 2, 12, ["Lookout", "Bearing", "Tilt"],
                        [(n, corr, tilt) for n, corr, tilt in zip("ABC", d["corrections"], d["tilts"])], name="Lookouts")
     jn.cell(10, 12, "Surveyor's tally (checkpoint)").font = Font(bold=True)
-    jn.cell(11, 12, "Each fastest route cost MOD 5 (A, B, C):")
-    jn.cell(11, 15, ", ".join(str(c % 5) for c in d["costs"]))
+    jn.cell(11, 12, "(cost A + cost B + cost C) MOD 5:")
+    jn.cell(11, 15, sum(d["costs"]) % 5)
     jn.cell(8, 12, "Vault key").font = Font(bold=True)
     jn.cell(8, 13, "-".join(map(str, d["vault_key"])))
 
@@ -619,7 +653,9 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
         sheets.set_widths(lk, {1: 2})
         views = [("Test view", BASE_CAM, TEST_WORD, True)] + \
                 [(f"Lookout {nm}", cam_, w, True) for nm, cam_, w in zip("ABC", d["cams"], d["words"])] + \
-                [("Lookout A, NO clipping", d["cams"][0], "(unreadable)", False)]
+                [("Lookout A, NO clipping", d["cams"][0], "(unreadable)", False)] + \
+                [(f"RED HERRING (key {k2}) {nm}", cam_, w, True) for k2, cams2, ws in d["herrings"]
+                 for nm, cam_, w in zip("ABC", cams2, ws)]
         row0 = 3
         for title, cam_, word, clip in views:
             lk.cell(row0, 2, f"{title}:  yaw {cam_.yaw:g}°, pitch {cam_.pitch:g}°  →  {word}").font = Font(bold=True)
@@ -647,7 +683,8 @@ def _scale_hex(a: int) -> str:
 
 if __name__ == "__main__":
     from excelcase import render, validate
-    seed = int(sys.argv[1]) if len(sys.argv) > 1 else 21
+    from excelcase.event import seed_from_argv
+    seed = seed_from_argv(sys.argv, 21)
     builder, paths = build(seed)
     d = builder.case.ctx.data
     print(validate.full_check(builder, paths, make_case=make_case, formulas=False))

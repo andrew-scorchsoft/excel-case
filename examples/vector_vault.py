@@ -78,7 +78,7 @@ def make_case(seed: int = 11, **kw) -> Case:
     emb = lambda s: gen.hash_embed(s, EMB_DIMS)
     case = Case(
         title="The Vector Vault", tagline="The Museum of Misplaced Things has 20,000 artifacts and one very lazy robot.",
-        seed=seed, author="excelcase demo",
+        seed=seed,
         hook="MUSE, the museum's archive AI, has handed out the wrong artifact hundreds of times today. "
              "Your job is to predict exactly which ones.",
         story=("Welcome to your first day as an intern at the Museum of Misplaced Things. Every object here was "
@@ -134,6 +134,8 @@ def make_case(seed: int = 11, **kw) -> Case:
                       "weights reversed (3,2,1)": lambda c: _fp_sum(f" {t1.lower()} ", (3, 2, 1))})
     l2.q("L2Q2", "Which bucket (0..15) has the highest count summed over ALL library titles? (ties: lowest)",
          lambda c: int(np.argmax(np.sum([emb(s) for s in c['titles']], axis=0))),
+         example=(lambda tot: f"over just the first 10 titles (T000–T009), the busiest bucket is {int(np.argmax(tot))} "
+                              f"with {int(max(tot))} windows.")(np.sum([emb(s) for s in d["titles"][:10]], axis=0)),
          explanation=lambda c: ("Embed every title (wrap the L2Q1 logic in a LAMBDA and use BYROW/MAKEARRAY), add the "
                                 f"columns: totals = {np.sum([emb(s) for s in c['titles']], axis=0).tolist()}."))
 
@@ -144,7 +146,7 @@ def make_case(seed: int = 11, **kw) -> Case:
          lambda c: round(gen.cosine(emb(t1), emb(t2)), 4), tolerance=0.00005,
          example=f"T000 vs T001 = {gen.cosine(emb(t0), emb(t1)):.4f}.",
          explanation="SUMPRODUCT(a,b)/SQRT(SUMSQ(a)*SUMSQ(b)) on the two embedding rows.")
-    l3.q("L3Q2", "Which library title is most similar to T000 (excluding itself)?",
+    l3.q("L3Q2", "Which library title is most similar to T000 (excluding itself)? Give its ID, e.g. T123.",
          lambda c: c["lib_ids"][max(range(1, LIB_DOCS), key=lambda i: (gen.cosine(emb(t0), emb(c['titles'][i])), -i))],
          answer_type="text",
          explanation="Cosine of T000 against all 399 other embeddings. XMATCH the maximum (first match = lowest ID).")
@@ -188,6 +190,14 @@ def make_case(seed: int = 11, **kw) -> Case:
     b.q("B1", "Which shelf does MUSE walk to most often? (ties: lowest ID)",
         lambda c: c["cent_ids"][int(np.bincount((q @ C.T).argmax(1), minlength=K).argmax())], answer_type="text",
         explanation="Nearest centroid for every query (L4 logic in BYROW), then mode of the results: tally with COUNTIF, take the first maximum.")
+    case.cast = [("🤖", "MUSE", "the museum's archive AI: brilliant, and lazy"),
+                 ("👩‍💼", "The curator", "wants a full audit by closing time"),
+                 ("🧑‍🎓", "You", "the intern, on day one")]
+    case.glossary = {"Fingerprint (embedding)": "a list of 16 counts that describes a title, so similar titles get similar lists.",
+                     "Dot product": "multiply two lists position by position and add up (SUMPRODUCT).",
+                     "Cosine similarity": "dot product ÷ (length of a × length of b): 1 = same direction, 0 = unrelated.",
+                     "Shelf (centroid)": "the 'average' artifact of a group; MUSE files every artifact under one shelf."}
+    case.codex = ("L6Q1", "A", 2, 6)
     case.design_notes = {
         "Concept": ("Two ideas from modern search systems in a spreadsheet: build a text embedding from "
                     "string formulas, then run an approximate nearest-neighbour (IVF) index the way a vector "
@@ -303,7 +313,8 @@ def build(seed: int = 11, outdir: str | Path = "out/vector_vault"):
 if __name__ == "__main__":
     from excelcase import render, validate
     print(complexity_report().table(), "\n")
-    seed = int(sys.argv[1]) if len(sys.argv) > 1 else 11
+    from excelcase.event import seed_from_argv
+    seed = seed_from_argv(sys.argv, 11)
     builder, paths = build(seed)
     print(validate.full_check(builder, paths, make_case=make_case, formulas=False))
     out = Path(paths["player"]).parent

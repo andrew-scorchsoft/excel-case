@@ -125,7 +125,7 @@ def make_case(seed: int = 7) -> Case:
     d = generate(seed)
     case = Case(
         title="Shipwreck Cove", tagline="Chart the island. Find the gems. Reach the castle.",
-        seed=seed, author="excelcase demo",
+        seed=seed,
         hook="You wake on a beach with no memory, holding a soggy log in your own handwriting. "
              "Apparently you've been here before.",
         story=("The storm took the ship, the crew and most of your memory. It left you a map and a captain's log, "
@@ -138,7 +138,9 @@ def make_case(seed: int = 7) -> Case:
                  "Replay your own log, move by move from ▶, to find out where you went before the storm.",
                  "Work out what that walk cost you and which gems were within reach.",
                  "Find the quickest way to the castle on foot."],
-        rules=["Map coordinates use the rulers: columns A..AD, rows 1..30 (e.g. C7).",
+        rules=["Map coordinates use the rulers: columns A..AD, rows 1..30 (e.g. C7), not the Excel cell address.",
+               "The map grid itself is the named range Map (30×30). Use it for counts: the legend and rulers "
+               "on the Map sheet also contain letters and icons.",
                "N is up, S is down, E is right, W is left.",
                "A move that would leave the map stops at the edge. Each blocked step still counts as taken and still "
                "costs the energy of the square you're standing on (Level 3).",
@@ -164,7 +166,7 @@ def make_case(seed: int = 7) -> Case:
     l2 = case.level(2, "The log", "Replay the moves from the captain's log, starting at ▶.",
                     story_beat="Forty moves in your own scrawl. Past-you clearly knew where they were going. Present-you does not.",
                     breadcrumb="Your boots are full of sand and your legs are screaming. What did past-you put them through?")
-    l2.q("L2Q1", "After all 40 moves of the log, which square are you on?", lambda c: label(walk(c.data)[-1]),
+    l2.q("L2Q1", "After all 40 moves of the log, which square are you on? (ruler coordinates, e.g. C7)", lambda c: label(walk(c.data)[-1]),
          answer_type="text", example=f"after the first 3 moves you are on {label(walk(d, 3)[-1])}.",
          explanation=lambda c: (f"Start at ▶ ({label(c['start'])}). Each move is a straight line, so clamping the "
                                 f"end of each move to rows 1–30 and columns 1–30 is the same as clamping every "
@@ -235,6 +237,14 @@ def make_case(seed: int = 7) -> Case:
         lambda c: sheets.col(1 + max(range(COLS), key=lambda j: (sum(c['grid'][i][j] == 'F' for i in range(ROWS)), -j))),
         answer_type="text", explanation="Count F in each column (BYCOL + COUNTIF) and take the first maximum.",
         solution_formula='INDEX(CHAR(64+SEQUENCE(1,26)),XMATCH(MAX(BYCOL(Map,LAMBDA(c,COUNTIF(c,"F")))),BYCOL(Map,LAMBDA(c,COUNTIF(c,"F")))))   // A..Z only; extend for AA..AD')
+    case.cast = [("🧭", "You", "a cartographer with no memory and a soggy log"),
+                 ("📜", "Past-you", "whoever wrote that log, and clearly knew the island"),
+                 ("🏰", "The castle", "someone has lit a fire in it")]
+    case.glossary = {"Square / cell": "one map position, named by the rulers, e.g. C7 = column C, row 7.",
+                     "Manhattan distance": "|rows apart| + |columns apart|: steps if you can only move N/S/E/W.",
+                     "Checksum": "one number that sums up many (e.g. add up row×100 + column), so it can't be guessed.",
+                     "MOD 4": "the remainder after dividing by 4 (used for the tide cycle)."}
+    case.codex = ("L5Q1", "L", 1, 6)
     case.design_notes = {
         "Concept": ("A first, friendly visual case: a treasure island drawn in cells. Each level adds one idea "
                     "(lookup → simulation → weighted sum → distance → search) on the same map, so the formulas build up."),
@@ -352,7 +362,8 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
 
 if __name__ == "__main__":
     from excelcase import render, validate
-    seed = int(sys.argv[1]) if len(sys.argv) > 1 else 7
+    from excelcase.event import seed_from_argv
+    seed = seed_from_argv(sys.argv, 7)
     builder, paths = build(seed)
     print(validate.full_check(builder, paths, make_case=make_case))
     out = Path(paths["player"]).parent

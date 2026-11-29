@@ -142,7 +142,8 @@ def text_bitmap(word: str, W: int, H: int) -> np.ndarray:
 
 def anamorphic_scene(views: Sequence[tuple[Camera, str]], r: random.Random, n_noise: int = 1200,
                      n_decoys_per_view: int = 120, extent: float = 11.0, decimals: int = 4,
-                     max_tries: int = 400, return_labels: bool = False):
+                     max_tries: int = 400, return_labels: bool = False,
+                     noise_radius: tuple[float, float] | None = None):
     """Voxels that spell each word only from its camera. Returns (n,3) array, shuffled.
     With ``return_labels`` also returns what each voxel is for: 'word:<k>', 'decoy:<k>' or 'noise'
     (diagnostics only - labels are never written to the workbook)."""
@@ -177,6 +178,9 @@ def anamorphic_scene(views: Sequence[tuple[Camera, str]], r: random.Random, n_no
     made = 0
     while made < n_noise:
         p = np.array([r.uniform(-extent, extent) for _ in range(3)])
+        if noise_radius is not None:            # match the word crystals' distance band (no radius tell)
+            n = np.linalg.norm(p) or 1.0
+            p = p / n * r.uniform(*noise_radius)
         if hidden_from(p, cams):
             pts.append(p); labels.append("noise"); made += 1
     P = np.round(np.array(pts), decimals)
