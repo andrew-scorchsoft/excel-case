@@ -1,0 +1,325 @@
+"""Validation & grading.
+
+Layers (run them all via ``full_check``):
+
+1. ``validate_case``      - the design: ids, answers, points, level ladder, answer format.
+2. ``validate_workbook``  - the file: answer cells exist/empty/named, no answer leaks,
+                            Excel limits, sheet names, formula errors.
+3. ``check_determinism``  - same seed -> same answers (reproducible variants).
+4. ``cross_check_formulas`` - reference Excel formulas recomputed by LibreOffice
+                            must agree with the Python solvers (two independent
+                            implementations of each answer).
+5. ``grade``              - mark a player's submission against the key.
+"""
+from __future__ import annotations
+
+import json
+import math
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from openpyxl import load_workbook
+
+from .complexity import EXCEL_LIMITS
+from .model import Case
+
+ERROR_VALUES = {"#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "#SPILL!", "#CALC!",
+                "Err:502", "Err:504", "Err:508", "Err:522"}
+MAX_TEXT_ANSWER = 40
+
+
+@dataclass
+class Issue:
+    severity: str            # "error" | "warning" | "info"
+    code: str
+    message: str
+
+    def __str__(self) -> str:
+        return f"[{self.severity.upper():7}] {self.code}: {self.message}"
+
+
+@dataclass
+class Report:
+    issues: list[Issue] = field(default_factory=list)
+
+    def add(self, severity: str, code: str, message: str) -> None:
+        self.issues.append(Issue(severity, code, message))
+
+    def extend(self, other: "Report") -> "Report":
+        self.issues.extend(other.issues); return self
+
+    @property
+    def ok(self) -> bool:
+        return not any(i.severity == "error" for i in self.issues)
+
+    def __str__(self) -> str:
+        if not self.issues:
+            return "✓ no issues"
+        head = "✓ passed with notes" if self.ok else "✗ FAILED"
+        return head + "\n" + "\n".join(map(str, sorted(self.issues, key=lambda i: ("error", "warning", "info").index(i.severity))))
+
+
+# ---- answer comparison --------------------------------------------------------------
+def _to_number(v: Any) -> float | None:
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            return float(v.strip().replace(",", ""))
+        except ValueError:
+            return None
+    return None
+
+
+def answers_match(expected: Any, got: Any, answer_type: str = "number", tolerance: float = 0.0,
+                  case_sensitive: bool = False) -> bool:
+    if got is None or got == "":
+        return False
+    if answer_type == "number":
+        e, g = _to_number(expected), _to_number(got)
+        if e is None or g is None:
+            return False
+        return abs(e - g) <= max(tolerance, 1e-9 * max(1.0, abs(e)))
+    e, g = str(expected).strip(), str(got).strip()
+    if isinstance(got, float) and got.is_integer():
+        g = str(int(got))
+    return e == g if case_sensitive else e.casefold() == g.casefold()
+
+
+# ---- 1. design ------------------------------------------------------------------------
+def validate_case(case: Case) -> Report:
+    rep = Report()
+    case.assign_points()
+    ids = [q.id for q in case.questions]
+    dupes = {i for i in ids if ids.count(i) > 1}
+    if dupes:
+        rep.add("error", "duplicate-id", f"question ids repeated: {sorted(dupes)}")
+    nums = [lv.number for lv in case.levels if not lv.bonus]
+    if nums != sorted(nums) or len(set(nums)) != len(nums):
+        rep.add("error", "level-order", f"levels must be strictly increasing, got {nums}")
+    if len(nums) < 3:
+        rep.add("warning", "short-ladder", f"only {len(nums)} levels; cases usually have 5-8")
+    ladder = [lv for lv in case.levels if not lv.bonus]
+    pts = [sum(q.points for q in lv.questions) for lv in ladder]
+    if any(b < a for a, b in zip(pts, pts[1:])):
+        rep.add("warning", "points-curve", f"level points should not decrease: {pts}")
+    total = sum(pts)
+    if total != case.total_points:
+        rep.add("warning", "points-total", f"ladder points sum to {total}, case says {case.total_points}")
+    for lv in case.levels:
+        if not lv.questions:
+            rep.add("error", "empty-level", f"level {lv.number} '{lv.title}' has no questions")
+        if not lv.description:
+            rep.add("info", "no-description", f"level {lv.number} has no description")
+    for q in case.questions:
+        if not q.prompt.strip():
+            rep.add("error", "empty-prompt", f"{q.id} has no prompt")
+        if not q.id.replace("_", "").isalnum():
+            rep.add("error", "bad-id", f"{q.id!r} must be alphanumeric (it becomes a defined name)")
+        try:
+            a = q.solve(case.ctx)
+        except Exception as ex:  # noqa: BLE001
+            rep.add("error", "solver-crash", f"{q.id}: {type(ex).__name__}: {ex}")
+            continue
+        if a is None or a == "":
+            rep.add("error", "no-answer", f"{q.id} solver returned {a!r}")
+        elif q.answer_type == "number":
+            n = _to_number(a)
+            if n is None or not math.isfinite(n):
+                rep.add("error", "answer-type", f"{q.id} expects a number, solver gave {a!r}")
+            elif isinstance(a, float) and not q.tolerance and not float(a).is_integer():
+                rep.add("warning", "float-no-tolerance",
+                        f"{q.id} answer {a!r} is fractional; set tolerance or ask for a rounded value")
+        else:
+            if len(str(a)) > MAX_TEXT_ANSWER:
+                rep.add("warning", "long-text", f"{q.id} text answer is {len(str(a))} chars; keep type-ins short")
+        if q.points <= 0:
+            rep.add("warning", "no-points", f"{q.id} is worth 0 points")
+    with_ex = sum(1 for q in case.questions if q.example)
+    if case.questions and with_ex / len(case.questions) < 0.3:
+        rep.add("info", "few-examples", f"only {with_ex}/{len(case.questions)} questions have worked examples")
+    return rep
+
+
+# ---- 2. file --------------------------------------------------------------------------
+def validate_workbook(player_path: str | Path, key_path: str | Path | None = None,
+                      max_file_mb: float = 25) -> Report:
+    rep = Report()
+    player_path = Path(player_path)
+    key_path = Path(key_path) if key_path else player_path.with_suffix(".key.json")
+    key = json.loads(key_path.read_text())["answers"] if key_path.exists() else {}
+    size_mb = player_path.stat().st_size / 1e6
+    if size_mb > max_file_mb:
+        rep.add("warning", "file-size", f"{size_mb:.1f} MB; large files are slow to open under time pressure")
+    wb = load_workbook(player_path)
+    for ws in wb.worksheets:
+        if len(ws.title) > EXCEL_LIMITS["sheet_name_length"]:
+            rep.add("error", "sheet-name", f"'{ws.title}' longer than 31 chars")
+        if ws.sheet_state != "visible":
+            rep.add("warning", "hidden-sheet", f"'{ws.title}' is {ws.sheet_state}; players can unhide it - no answers there!")
+        if ws.max_row > EXCEL_LIMITS["rows"] or ws.max_column > EXCEL_LIMITS["cols"]:
+            rep.add("error", "too-big", f"'{ws.title}' exceeds Excel grid")
+        for row in ws.iter_rows():
+            for c in row:
+                v = c.value
+                if isinstance(v, str):
+                    if len(v) > EXCEL_LIMITS["chars_per_cell"]:
+                        rep.add("error", "cell-text", f"{ws.title}!{c.coordinate} has {len(v)} chars")
+                    if v.startswith("=") and len(v) > EXCEL_LIMITS["formula_length"]:
+                        rep.add("error", "formula-length", f"{ws.title}!{c.coordinate}")
+                    if v in ERROR_VALUES:
+                        rep.add("error", "error-value", f"{ws.title}!{c.coordinate} contains {v}")
+    names = {n: wb.defined_names[n] for n in wb.defined_names}
+    for qid, spec in key.items():
+        nm = f"ANS_{qid}"
+        if nm not in names:
+            rep.add("error", "missing-answer-name", f"{nm} not defined")
+            continue
+        for sheet, coord in names[nm].destinations:
+            v = wb[sheet][coord.replace("$", "")].value
+            if v not in (None, ""):
+                rep.add("error", "answer-leak", f"{nm} ({sheet}!{coord}) is pre-filled with {v!r}")
+    # leak scan: distinctive text answers should not appear verbatim in the player file
+    distinctive = {qid: str(s["answer"]) for qid, s in key.items()
+                   if s["answer_type"] == "text" and len(str(s["answer"])) >= 5}
+    if distinctive:
+        wb_v = load_workbook(player_path, data_only=True)
+        case_ws = wb_v.worksheets[0]
+        for row in case_ws.iter_rows(values_only=True):
+            for v in row:
+                if isinstance(v, str):
+                    for qid, ans in distinctive.items():
+                        if ans.casefold() in v.casefold():
+                            rep.add("warning", "possible-leak", f"answer of {qid} ({ans!r}) appears on the case sheet")
+    return rep
+
+
+def scan_formula_errors(path: str | Path, recalc: bool = True) -> Report:
+    """Recalculate (LibreOffice) and report any error values produced by formulas."""
+    from .recalc import recalculate
+    rep = Report()
+    with tempfile.TemporaryDirectory() as tmp:
+        p = recalculate(path, Path(tmp) / "r.xlsx") if recalc else Path(path)
+        wb = load_workbook(p, data_only=True)
+        for ws in wb.worksheets:
+            for row in ws.iter_rows():
+                for c in row:
+                    if isinstance(c.value, str) and c.value in ERROR_VALUES:
+                        rep.add("error", "formula-error", f"{ws.title}!{c.coordinate} = {c.value}")
+    return rep
+
+
+# ---- 3. determinism -------------------------------------------------------------------
+def check_determinism(make_case: Callable[[int], Case], seed: int = 1, other_seed: int | None = 2) -> Report:
+    rep = Report()
+    a, b = make_case(seed).answer_key(), make_case(seed).answer_key()
+    if a != b:
+        diff = [k for k in a if a[k] != b.get(k)]
+        rep.add("error", "nondeterministic", f"same seed gave different answers for {diff}")
+    if other_seed is not None:
+        c = make_case(other_seed).answer_key()
+        same = [k for k in a if k in c and a[k]["answer"] == c[k]["answer"]]
+        if len(same) == len(a):
+            rep.add("warning", "seed-insensitive", "a different seed produced identical answers - is the data random?")
+    return rep
+
+
+# ---- 4. dual implementation -----------------------------------------------------------
+def cross_check_formulas(builder, workdir: str | Path | None = None) -> Report:
+    """Put each question's ``excel_formula`` into its answer cell, recalc in LibreOffice,
+    and compare with the Python solver. Questions without a formula are skipped."""
+    from .recalc import recalculate
+    rep = Report()
+    qs = [q for q in builder.case.questions if q.excel_formula]
+    if not qs:
+        rep.add("info", "no-formulas", "no excel_formula given; skipping cross-check")
+        return rep
+    if not builder.answer_cells:
+        builder.build()
+    key = builder.case.answer_key()
+    with tempfile.TemporaryDirectory() as tmp:
+        wd = Path(workdir or tmp)
+        src = wd / "formula_check.xlsx"
+        builder.clear_answers()
+        builder.fill_answers(key, use_formulas=True)
+        builder.wb.save(src)
+        builder.clear_answers()
+        wb = load_workbook(recalculate(src, wd / "formula_check.recalc.xlsx"), data_only=True)
+        ws = wb[builder.case_ws.title]
+        for q in qs:
+            got = ws[builder.answer_cells[q.id]].value
+            spec = key[q.id]
+            if not answers_match(spec["answer"], got, q.answer_type, q.tolerance, q.case_sensitive):
+                rep.add("error", "formula-mismatch", f"{q.id}: python={spec['answer']!r} excel={got!r}")
+    return rep
+
+
+# ---- 5. grading -----------------------------------------------------------------------
+@dataclass
+class GradeResult:
+    score: int
+    max_score: int
+    per_question: dict[str, dict]
+
+    def __str__(self) -> str:
+        lines = [f"Score: {self.score}/{self.max_score}"]
+        for qid, r in self.per_question.items():
+            mark = "✓" if r["correct"] else "✗"
+            lines.append(f"  {mark} {qid:8} got={r['got']!r:<20} pts={r['points'] if r['correct'] else 0}")
+        return "\n".join(lines)
+
+
+def read_answers(path: str | Path, recalc_if_needed: bool = True) -> dict[str, Any]:
+    """Read ANS_* defined names from a workbook (computing formulas if no cached values)."""
+    wb_f = load_workbook(path)
+    wb_v = load_workbook(path, data_only=True)
+    out, need_recalc = {}, False
+    for name in wb_f.defined_names:
+        if not name.startswith("ANS_"):
+            continue
+        for sheet, coord in wb_f.defined_names[name].destinations:
+            coord = coord.replace("$", "")
+            v = wb_v[sheet][coord].value
+            f = wb_f[sheet][coord].value
+            if v is None and isinstance(f, str) and f.startswith("="):
+                need_recalc = True
+            out[name[4:]] = v
+    if need_recalc and recalc_if_needed:
+        from .recalc import recalculate
+        with tempfile.TemporaryDirectory() as tmp:
+            return read_answers(recalculate(path, Path(tmp) / "g.xlsx"), recalc_if_needed=False)
+    return out
+
+
+def grade(submission: str | Path, key_path: str | Path) -> GradeResult:
+    key = json.loads(Path(key_path).read_text())["answers"]
+    got = read_answers(submission)
+    per, score, max_score = {}, 0, 0
+    for qid, spec in key.items():
+        ok = answers_match(spec["answer"], got.get(qid), spec["answer_type"], spec["tolerance"],
+                           spec["case_sensitive"])
+        per[qid] = dict(correct=ok, got=got.get(qid), expected=spec["answer"], points=spec["points"])
+        if not spec.get("bonus"):
+            max_score += spec["points"]
+        score += spec["points"] if ok else 0
+    return GradeResult(score, max_score, per)
+
+
+# ---- all-in-one -----------------------------------------------------------------------
+def full_check(builder, paths: dict[str, Path], make_case: Callable[[int], Case] | None = None,
+               formulas: bool = True, solution_grades_full: bool = True) -> Report:
+    rep = validate_case(builder.case)
+    rep.extend(validate_workbook(paths["player"], paths.get("key")))
+    if make_case is not None:
+        rep.extend(check_determinism(make_case, builder.case.seed or 1))
+    if formulas:
+        rep.extend(cross_check_formulas(builder))
+    if solution_grades_full and "solution" in paths and "key" in paths:
+        g = grade(paths["solution"], paths["key"])
+        if g.score < g.max_score:
+            rep.add("error", "solution-grade", f"solution file grades {g.score}/{g.max_score}")
+    return rep

@@ -1,0 +1,120 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "examples"))
+
+from excelcase import Case, CaseBuilder, GridCanvas, generators as gen, render, validate  # noqa: E402
+from excelcase.complexity import Approach, ComplexityReport, assert_forces_approach  # noqa: E402
+from excelcase.model import _split  # noqa: E402
+
+
+def tiny_case(seed=1):
+    r = gen.rng(seed)
+    rolls = gen.dice(50, r)
+    case = Case("Tiny", seed=seed, total_points=100)
+    case.ctx.data["rolls"] = rolls
+    l1 = case.level(1, "Count", "Count things.")
+    l1.q("L1Q1", "How many sixes?", lambda c: c["rolls"].count(6), excel_formula="COUNTIF(Rolls,6)",
+         example="there are 3 ones in the first 20 rolls.")
+    l2 = case.level(2, "Sum", "Add things.")
+    l2.q("L2Q1", "Sum of rolls?", lambda c: sum(c["rolls"]), excel_formula="SUM(Rolls)")
+    l3 = case.level(3, "Text", "Words.")
+    l3.q("L3Q1", "Parity of the sum?", lambda c: "EVEN" if sum(c["rolls"]) % 2 == 0 else "ODD",
+         answer_type="text", excel_formula='IF(ISEVEN(SUM(Rolls)),"EVEN","ODD")')
+    return case
+
+
+def build_tiny(tmp_path, seed=1):
+    case = tiny_case(seed)
+    b = CaseBuilder(case)
+    ws = b.data_sheet("Data")
+    for i, v in enumerate(case.ctx["rolls"], start=1):
+        ws.cell(i, 1, v)
+    from excelcase.sheets import add_name
+    add_name(b.wb, "Rolls", ws, f"$A$1:$A${len(case.ctx['rolls'])}")
+    return b, b.save(tmp_path / "tiny.xlsx")
+
+
+def test_split_sums_exactly():
+    assert sum(_split(1000, [1, 2, 3, 4, 5])) == 1000
+    assert sum(_split(7, [1, 1, 1])) == 7
+
+
+def test_build_validate_grade(tmp_path):
+    b, paths = build_tiny(tmp_path)
+    assert validate.validate_case(b.case).ok
+    assert validate.validate_workbook(paths["player"]).ok
+    g = validate.grade(paths["solution"], paths["key"])
+    assert g.score == g.max_score == 100
+    g0 = validate.grade(paths["player"], paths["key"])
+    assert g0.score == 0
+
+
+def test_answer_leak_detected(tmp_path):
+    b, paths = build_tiny(tmp_path)
+    rep = validate.validate_workbook(paths["solution"], paths["key"])
+    assert any(i.code == "answer-leak" for i in rep.issues)
+
+
+def test_bad_design_detected():
+    case = Case("Bad")
+    lv = case.level(1, "x")
+    lv.q("A1", "?", lambda c: None)
+    lv.q("A1", "?", lambda c: 1 / 0)
+    codes = {i.code for i in validate.validate_case(case).issues}
+    assert {"duplicate-id", "no-answer", "solver-crash"} <= codes
+
+
+def test_determinism():
+    assert validate.check_determinism(tiny_case).ok
+
+
+def test_answers_match():
+    m = validate.answers_match
+    assert m(42, "42", "number") and m(3.14159, 3.1416, "number", tolerance=1e-4)
+    assert m("Q12", "q12 ", "text") and not m("Q12", "q12", "text", case_sensitive=True)
+    assert not m(1, None, "number")
+
+
+@pytest.mark.slow
+def test_formula_cross_check(tmp_path):
+    b, _ = build_tiny(tmp_path)
+    rep = validate.cross_check_formulas(b)
+    assert rep.ok, str(rep)
+
+
+def test_grid_and_render(tmp_path):
+    from openpyxl import Workbook
+    wb = Workbook(); ws = wb.active
+    m = gen.maze_to_blocks(gen.maze(5, 5, gen.rng(3)))
+    g = GridCanvas(ws, len(m), len(m[0]))
+    g.from_matrix(m, colours={1: "wall", 0: "floor"})
+    g.paint(1, 1, "start", "start"); g.paint(len(m) - 2, len(m[0]) - 2, "goal", "treasure")
+    img = render.render_sheet(ws, tmp_path / "maze.png", scale=1)
+    assert img.width > 100 and (tmp_path / "maze.png").exists()
+    dist = gen.bfs(m, (1, 1), lambda v: v == 0)
+    assert (len(m) - 2, len(m[0]) - 2) in dist   # perfect maze: everything reachable
+
+
+def test_complexity_assertion():
+    rep = ComplexityReport().add(Approach("slow", formula_cells=10**8), Approach("fast", formula_cells=10))
+    assert_forces_approach(rep, ["slow"], ["fast"])
+    with pytest.raises(AssertionError):
+        assert_forces_approach(rep, ["fast"], [])
+
+
+def test_hash_embed_example():
+    v = gen.hash_embed("ab", 16)
+    assert sum(v) == 2  # " ab " -> 2 windows
+
+
+def test_treasure_example(tmp_path):
+    import treasure_map
+    b, paths = treasure_map.build(5, tmp_path)
+    rep = validate.full_check(b, paths, make_case=treasure_map.make_case, formulas=False)
+    assert rep.ok, str(rep)

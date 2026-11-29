@@ -1,0 +1,132 @@
+"""Declarative description of a case: story, data, levels, questions, answers.
+
+Mirrors how Excel-esports cases are structured:
+
+* A case has a short story/premise and one or more data sheets.
+* Questions are grouped into **levels** of rising difficulty and points; later
+  levels usually reuse the logic from earlier ones (the "ladder").
+* Answers are always short **number or text type-ins** - never essays - so they
+  can be graded automatically.
+* Many questions include a **worked example** ("for input X the answer is Y") so
+  players can verify their formula before applying it to the real input.
+* Optional **bonus** questions sit outside the ladder.
+
+Every answer is produced by a Python reference solver that runs against exactly
+the same data that is written to the workbook, so the key can never drift from
+the sheet. An optional Excel formula for the same answer enables a second,
+independent check (see ``validate.cross_check_formulas``).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Literal
+
+AnswerType = Literal["number", "text"]
+
+
+@dataclass
+class Question:
+    id: str                                   # unique, e.g. "L1Q1"; becomes the named range ANS_<id>
+    prompt: str
+    solver: Callable[["CaseContext"], Any] | Any   # callable(ctx) -> answer, or a literal
+    answer_type: AnswerType = "number"
+    points: int = 0                           # 0 => derived from level points
+    tolerance: float = 0.0                    # absolute tolerance for numbers
+    case_sensitive: bool = False              # for text answers
+    example: str | None = None                # worked example shown to the player
+    excel_formula: str | None = None          # optional reference formula for cross-checking
+    hint: str | None = None                   # not shown to players; for designers/reviewers
+
+    def solve(self, ctx: "CaseContext") -> Any:
+        return self.solver(ctx) if callable(self.solver) else self.solver
+
+
+@dataclass
+class Level:
+    number: int
+    title: str
+    description: str
+    questions: list[Question] = field(default_factory=list)
+    points: int = 0                           # total points for the level
+    bonus: bool = False
+
+    def q(self, *args, **kwargs) -> Question:
+        """Fluent helper: level.q("L1Q1", "How many ...?", solver=...)."""
+        question = Question(*args, **kwargs)
+        self.questions.append(question)
+        return question
+
+
+@dataclass
+class CaseContext:
+    """What solvers see: the generated data plus anything the designer stores."""
+    data: dict[str, Any] = field(default_factory=dict)
+    seed: int | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def __getitem__(self, key: str) -> Any:
+        return self.data[key]
+
+
+@dataclass
+class Case:
+    title: str
+    tagline: str = ""
+    story: str = ""
+    rules: list[str] = field(default_factory=list)
+    levels: list[Level] = field(default_factory=list)
+    time_limit_minutes: int = 30
+    total_points: int = 1000
+    author: str = ""
+    seed: int | None = None
+    ctx: CaseContext = field(default_factory=CaseContext)
+
+    def level(self, number: int, title: str, description: str = "", points: int = 0,
+              bonus: bool = False) -> Level:
+        lvl = Level(number, title, description, points=points, bonus=bonus)
+        self.levels.append(lvl)
+        return lvl
+
+    @property
+    def questions(self) -> list[Question]:
+        return [q for lvl in self.levels for q in lvl.questions]
+
+    def assign_points(self) -> None:
+        """Split each level's points across its questions where not set explicitly.
+
+        If no level has points, distribute ``total_points`` with a rising curve
+        (level n weighted n), which matches the escalating-reward convention.
+        """
+        ladder = [lv for lv in self.levels if not lv.bonus]
+        if ladder and not any(lv.points for lv in ladder):
+            weights = list(range(1, len(ladder) + 1))
+            for lv, share in zip(ladder, _split(self.total_points, weights)):
+                lv.points = share
+        for lv in self.levels:
+            unset = [q for q in lv.questions if not q.points]
+            fixed = sum(q.points for q in lv.questions if q.points)
+            if unset and lv.points:
+                for q, share in zip(unset, _split(max(lv.points - fixed, 0), [1] * len(unset))):
+                    q.points = share
+
+    def answer_key(self) -> dict[str, dict]:
+        key = {}
+        for lv in self.levels:
+            for q in lv.questions:
+                key[q.id] = dict(level=lv.number, bonus=lv.bonus, answer=q.solve(self.ctx),
+                                 answer_type=q.answer_type, points=q.points,
+                                 tolerance=q.tolerance, case_sensitive=q.case_sensitive)
+        return key
+
+
+def _split(total: int, weights: list[int]) -> list[int]:
+    """Integer split of ``total`` proportional to ``weights`` that sums exactly to total
+    (largest-remainder method), rounded to multiples of 5 where possible."""
+    raw = [total * w / sum(weights) for w in weights]
+    unit = 5 if total % 5 == 0 and total >= 5 * len(weights) else 1
+    parts = [int(x // unit) * unit for x in raw]
+    order = sorted(range(len(raw)), key=lambda i: raw[i] - parts[i], reverse=True)
+    k = 0
+    while sum(parts) < total:
+        parts[order[k % len(order)]] += unit; k += 1
+    return parts

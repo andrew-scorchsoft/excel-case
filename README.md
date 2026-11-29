@@ -1,1 +1,67 @@
 # excel-case
+
+A Python framework for building **Excel-esports style cases**: spreadsheet
+puzzle games played in Excel, like the ones at the Microsoft Excel World
+Championship. It generates the player workbook, an answer key and a solution
+file. It also validates the case, grades submissions and screenshots sheets.
+
+See [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md) for the market research and the design rules the code follows.
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+python examples/treasure_map.py     # visual map case  -> out/treasure_map/
+python examples/vector_vault.py     # complexity-forcing vector-search case -> out/vector_vault/
+python -m pytest -q
+```
+
+## Anatomy of a case
+
+```python
+from excelcase import Case, CaseBuilder, GridCanvas, generators as gen
+
+case = Case("My Case", story="...", rules=["..."], seed=42)
+case.ctx.data["rolls"] = gen.dice(500, gen.rng(42))          # one source of truth
+
+l1 = case.level(1, "Warm-up", "Count things.")
+l1.q("L1Q1", "How many sixes?", lambda c: c["rolls"].count(6),
+     excel_formula="COUNTIF(Rolls,6)", example="the first 20 rolls contain 3 ones.")
+
+b = CaseBuilder(case)
+ws = b.data_sheet("Data")      # draw data, tables, grids on it ...
+paths = b.save("out/my_case.xlsx")   # player .xlsx + .key.json + .solution.xlsx
+```
+
+## Modules
+
+| Module | Purpose |
+|---|---|
+| `model` | `Case` → `Level` → `Question` (solver, type, tolerance, example, reference formula), point allocation, answer key |
+| `builder` | Renders the Case sheet (story, rules, scoring, levels, yellow answer cells named `ANS_<id>`), data sheets, key and solution files |
+| `sheets` | Tables (structured Excel Tables), matrices, wrapped paragraphs, banners, defined names, widths |
+| `grid` | `GridCanvas` for maps and boards: square cells, terrain palette, emoji icons, walls, paths, rulers, legend, conditional-format colouring, named ranges |
+| `generators` | Seeded data: terrain noise, mazes, scatter, walks, BFS, names, codes, dice, cards, sentences, clustered vectors, an Excel-implementable hash embedding |
+| `complexity` | Excel limits and cost models; checks that the naive approach fails and the intended one works |
+| `validate` | Design checks, workbook checks (leaks, limits, names), determinism, formula cross-check through LibreOffice, grading |
+| `render` | Screenshots: a fast Pillow renderer (fills, fonts, borders, merges, emoji, conditional formatting) and a LibreOffice → PDF → PNG renderer; `montage` |
+| `recalc` | Headless LibreOffice recalculation (openpyxl never computes formulas) |
+
+## CLI
+
+```bash
+python -m excelcase check  out/treasure_map/shipwreck_cove.xlsx --formulas
+python -m excelcase grade  attempt.xlsx out/treasure_map/shipwreck_cove.key.json
+python -m excelcase shot   out/treasure_map/shipwreck_cove.xlsx --sheet Map --scale 2
+python -m excelcase shot   out/treasure_map/shipwreck_cove.xlsx --sheet Map --lo   # LibreOffice render
+python -m excelcase recalc some.xlsx
+```
+
+## Known limits
+
+- LibreOffice 24.2 has no `LAMBDA` or `LET`, so reference formulas used for
+  cross-checking should stick to classic functions. Check LAMBDA-heavy
+  solutions in real Excel.
+- The Pillow renderer covers the formatting cases need. It does not draw Excel
+  table-style stripes, charts or shapes; use `--lo` for those.
+- Throughput figures in `complexity.Budget` are rules of thumb. Tune them for your audience.
