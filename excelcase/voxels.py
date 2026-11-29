@@ -109,6 +109,11 @@ class Camera:
         z1 = -y2 * sp + z2 * cp
         return np.array([x1 * cy + z1 * sy, Y, -x1 * sy + z1 * cy])
 
+    @property
+    def position(self) -> np.ndarray:
+        """Where the camera sits in world space (the eye)."""
+        return self.unproject(self.CX, self.CY, 0.0)
+
     def render(self, P: np.ndarray, clip: bool = True) -> np.ndarray:
         """H x W 0/1 image of which pixels contain at least one (visible) voxel."""
         u, v, d, vis = self.project(P)
@@ -137,10 +142,13 @@ def text_bitmap(word: str, W: int, H: int) -> np.ndarray:
 
 def anamorphic_scene(views: Sequence[tuple[Camera, str]], r: random.Random, n_noise: int = 1200,
                      n_decoys_per_view: int = 120, extent: float = 11.0, decimals: int = 4,
-                     max_tries: int = 400) -> np.ndarray:
-    """Voxels that spell each word only from its camera. Returns (n,3) array, shuffled."""
+                     max_tries: int = 400, return_labels: bool = False):
+    """Voxels that spell each word only from its camera. Returns (n,3) array, shuffled.
+    With ``return_labels`` also returns what each voxel is for: 'word:<k>', 'decoy:<k>' or 'noise'
+    (diagnostics only - labels are never written to the workbook)."""
     cams = [c for c, _ in views]
     pts: list[np.ndarray] = []
+    labels: list[str] = []
 
     def hidden_from(p, others) -> bool:
         P = np.round(p[None, :], decimals)
@@ -154,7 +162,7 @@ def anamorphic_scene(views: Sequence[tuple[Camera, str]], r: random.Random, n_no
             for _ in range(max_tries):
                 p = cam.unproject(colm + 1, row + 1, r.uniform(cam.near + 0.2, cam.far - 0.2))
                 if hidden_from(p, others):
-                    pts.append(p); break
+                    pts.append(p); labels.append(f"word:{k}"); break
             else:
                 raise RuntimeError(f"could not hide a voxel of {word!r}; separate the views more")
         # decoys: on screen in this view but just outside the clipping slab
@@ -165,16 +173,16 @@ def anamorphic_scene(views: Sequence[tuple[Camera, str]], r: random.Random, n_no
             depth = r.choice([r.uniform(cam.near - 5, cam.near - 0.3), r.uniform(cam.far + 0.3, cam.far + 5)])
             p = cam.unproject(colm + 1, row + 1, depth)
             if hidden_from(p, others):
-                pts.append(p); made += 1
+                pts.append(p); labels.append(f"decoy:{k}"); made += 1
     made = 0
     while made < n_noise:
         p = np.array([r.uniform(-extent, extent) for _ in range(3)])
         if hidden_from(p, cams):
-            pts.append(p); made += 1
+            pts.append(p); labels.append("noise"); made += 1
     P = np.round(np.array(pts), decimals)
     idx = list(range(len(P)))
     r.shuffle(idx)
-    return P[idx]
+    return (P[idx], [labels[i] for i in idx]) if return_labels else P[idx]
 
 
 def check_scene(P: np.ndarray, views: Sequence[tuple[Camera, str]]) -> list[str]:
