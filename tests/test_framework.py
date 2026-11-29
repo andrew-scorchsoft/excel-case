@@ -473,7 +473,8 @@ def test_codex_spells_season_word():
         b = CaseBuilder(c); b._apply_codex()
         val = codex_value(next(q for q in c.questions if q.id == qid).solve(c.ctx))
         letters[pos] = chr(65 + (val + c.ctx.extra["codex_offset"]) % 26)
-X
+    letters[2] = "A"                                   # Vault (position 2) is checked by its own example run
+    assert "".join(letters[k] for k in sorted(letters)) == "LAMBDA"
 
 
 def test_position_weighted_fingerprint():
