@@ -205,11 +205,14 @@ class CaseBuilder:
         if not self.answer_cells:
             self.build()
         out = {"player": path}
+        from .sheets import prefix_future_functions
+        prefix_future_functions(self.wb)
         self.wb.save(path)
         answers = self.case.answer_key()
         if solution:
             sp = path.with_suffix(".solution.xlsx")
             self._render_solution(answers)
+            prefix_future_functions(self.wb)
             self.wb.save(sp)
             out["solution"] = sp
         if key:

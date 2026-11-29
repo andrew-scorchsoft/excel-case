@@ -41,10 +41,29 @@ class Question:
     hint: str | None = None                   # not shown to players; for designers/reviewers
     explanation: str | Callable[["CaseContext"], str] | None = None   # "how it's solved", solution file only
     answer_format: str | None = None          # shown under the answer cell; derived if None (clarity > obscurity)
+    # Rubric #3 non-guessability: how many plausible answers exist. None = estimate heuristically.
+    answer_space: int | None = None
+    # Rubric wrong-answer map: plausible mistakes -> callable(ctx) giving the answer that mistake produces.
+    # Each must differ from the key and from each other (else the data doesn't test that rule).
+    misreadings: dict[str, Callable[["CaseContext"], Any]] = field(default_factory=dict)
     solution_formula: str | None = None       # display-only formula for the solution (may use LAMBDA/LET etc.)
 
     def solve(self, ctx: "CaseContext") -> Any:
         return self.solver(ctx) if callable(self.solver) else self.solver
+
+    def estimated_answer_space(self, answer: Any) -> int | None:
+        """Rough count of plausible answers (None = unknown/large)."""
+        if self.answer_space is not None:
+            return self.answer_space
+        if self.answer_type == "number" and isinstance(answer, (int, float)) and not isinstance(answer, bool):
+            if self.tolerance:
+                return None                      # decimals: effectively continuous
+            if float(answer).is_integer():
+                return int(max(10, 2 * abs(answer) + 1))   # people guess within ~0..2×
+            return None
+        if isinstance(answer, str) and len(answer) <= 2:
+            return 26 * 26 if len(answer) == 2 else 36
+        return None
 
     def format_hint(self) -> str:
         """What a valid answer looks like. Players should never lose points guessing the format."""

@@ -261,8 +261,19 @@ def _cf_lookup(ws: Worksheet):
 
 
 # ---- main renderer ------------------------------------------------------------------
-def _col_px(ws: Worksheet, c: int) -> int:
+def _col_dim(ws: Worksheet, c: int):
+    """Column dimension covering column c. openpyxl stores runs of equal columns once (min..max)."""
     d = ws.column_dimensions.get(get_column_letter(c))
+    if d is not None and d.width:
+        return d
+    for dim in ws.column_dimensions.values():
+        if dim.min and dim.max and dim.min <= c <= dim.max and dim.width:
+            return dim
+    return d
+
+
+def _col_px(ws: Worksheet, c: int) -> int:
+    d = _col_dim(ws, c)
     w = d.width if d is not None and d.width else (ws.sheet_format.defaultColWidth or 8.43)
     if d is not None and d.hidden:
         return 0

@@ -153,6 +153,34 @@ def validate_case(case: Case) -> Report:
                 rep.add("warning", "long-text", f"{q.id} text answer is {len(str(a))} chars; keep type-ins short")
         if q.points <= 0:
             rep.add("warning", "no-points", f"{q.id} is worth 0 points")
+    # rubric gate #3: high-value answers must not be guessable from a small answer space
+    total_pts = sum(q.points for lv in ladder for q in lv.questions) or 1
+    key_ans = {}
+    for q in case.questions:
+        try:
+            key_ans[q.id] = q.solve(case.ctx)
+        except Exception:  # noqa: BLE001 (reported above)
+            continue
+        space = q.estimated_answer_space(key_ans[q.id])
+        if q.points >= 0.05 * total_pts and space is not None and space < 50:
+            rep.add("error", "guessable", f"{q.id} ({q.points} pts, {100 * q.points / total_pts:.0f}%) has only "
+                    f"~{space} plausible answers; ask for a checksum/aggregate, or declare answer_space≥50 if wrong")
+    # wrong-answer map: plausible mistakes must give distinct, wrong answers
+    for q in case.questions:
+        if not q.misreadings or q.id not in key_ans:
+            continue
+        seen = {}
+        for name, fn in q.misreadings.items():
+            try:
+                v = fn(case.ctx)
+            except Exception as ex:  # noqa: BLE001
+                rep.add("warning", "misreading-crash", f"{q.id}/{name}: {ex}"); continue
+            if answers_match(key_ans[q.id], v, q.answer_type, q.tolerance, q.case_sensitive):
+                rep.add("error", "misreading-hits-key", f"{q.id}: the mistake '{name}' still gives the correct answer {v!r}")
+            for other, ov in seen.items():
+                if answers_match(ov, v, q.answer_type, q.tolerance, q.case_sensitive):
+                    rep.add("warning", "misreadings-collide", f"{q.id}: '{name}' and '{other}' both give {v!r}")
+            seen[name] = v
     with_ex = sum(1 for q in case.questions if q.example)
     if case.questions and with_ex / len(case.questions) < 0.3:
         rep.add("info", "few-examples", f"only {with_ex}/{len(case.questions)} questions have worked examples")
@@ -305,6 +333,8 @@ def cross_check_formulas(builder, workdir: str | Path | None = None) -> Report:
         src = wd / "formula_check.xlsx"
         builder.clear_answers()
         builder.fill_answers(key, use_formulas=True)
+        from .sheets import prefix_future_functions
+        prefix_future_functions(builder.wb)
         builder.wb.save(src)
         builder.clear_answers()
         wb = load_workbook(recalculate(src, wd / "formula_check.recalc.xlsx"), data_only=True)

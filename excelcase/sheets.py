@@ -107,5 +107,46 @@ def banner(ws: Worksheet, row: int, text: str, first_col: int, last_col: int,
     ws.row_dimensions[row].height = height
 
 
+def square_row_height(col_width: float) -> float:
+    """Row height (points) that makes a cell of this column width square (Calibri 11, 100% zoom)."""
+    px = col_width * 7 + 5 if col_width >= 1 else col_width * 12
+    return round(px * 0.75, 2)
+
+
 def hide_gridlines(ws: Worksheet) -> None:
     ws.sheet_view.showGridLines = False
+
+
+# Functions newer than Excel 2007 must be stored as _xlfn.NAME in the file, or Excel (and LibreOffice)
+# show #NAME?. openpyxl writes formulas verbatim, so the builder runs every formula through this.
+FUTURE_FUNCTIONS = (
+    "BITAND BITOR BITXOR BITLSHIFT BITRSHIFT XLOOKUP XMATCH FILTER SORT SORTBY UNIQUE SEQUENCE RANDARRAY LET LAMBDA "
+    "MAP REDUCE SCAN BYROW BYCOL MAKEARRAY ISOMITTED TEXTJOIN TEXTSPLIT TEXTBEFORE TEXTAFTER CONCAT IFS SWITCH MAXIFS "
+    "MINIFS XOR IFNA DAYS ISOWEEKNUM HSTACK VSTACK TOCOL TOROW WRAPROWS WRAPCOLS TAKE DROP CHOOSEROWS CHOOSECOLS "
+    "EXPAND STOCKHISTORY FORECAST.LINEAR STDEV.S STDEV.P COVARIANCE.S PERCENTILE.INC MODE.SNGL NORM.DIST"
+).split()
+_FUT_RE = re.compile(r"(?<![A-Za-z0-9_.])(" + "|".join(re.escape(f) for f in sorted(FUTURE_FUNCTIONS, key=len, reverse=True))
+                     + r")\s*\(", re.IGNORECASE)
+
+
+def xl_formula(f: str) -> str:
+    """Add the _xlfn. prefix to post-2007 functions (idempotent). Leaves string literals alone."""
+    if not isinstance(f, str) or not f.startswith("="):
+        return f
+    parts = f.split('"')
+    for i in range(0, len(parts), 2):                 # even parts are outside string literals
+        parts[i] = _FUT_RE.sub(lambda m: "_xlfn." + m.group(1).upper() + "(", parts[i])
+    return '"'.join(parts)
+
+
+def prefix_future_functions(wb) -> int:
+    n = 0
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for c in row:
+                v = c.value
+                if isinstance(v, str) and v.startswith("=") and c.data_type == "f":
+                    nv = xl_formula(v)
+                    if nv != v:
+                        c.value = nv; n += 1
+    return n
