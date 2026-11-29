@@ -355,11 +355,12 @@ def make_case(seed: int = 21) -> Case:
             "A known test view (AHOY at yaw 0) lets players debug the camera before trusting their route costs.",
         ],
         "Traps & alternative routes": [
-            "Sweeping the yaw by hand (exploration) can find the words without the route costs. That's allowed: "
-            "it's the 'explore the 3D world' moment. But a word is only legible within ±0.5° (about 55 of 80 pixels "
-            "are wrong at 0.5° off; measured), and you need the lookout's pitch, so it takes up to 360 whole-degree "
-            "tries per lookout. Players who do it also lose the Level 3–4 points they skipped. To close this route, "
-            "make the secret yaws non-integers (e.g. 10×cost + 0.37).",
+            "Exploring by sweeping the yaw can find the words without the route costs, and that's the intended "
+            "'explore the 3D world' moment. Measured on seed 21: a word stays readable within ±1° (it just shifts "
+            "a pixel), breaks up at 2°, and is noise from 3°; between about 3° and 10° a band of glitter appears, "
+            "which works as a warmer/colder hint. So with the Journal's pitch, a coarse sweep plus refinement finds "
+            "a word in a few dozen tries. Explorers still lose the Level 3–4 points. To make exploring alone "
+            "impractical, derive the pitch from a route cost too, so the search becomes two-dimensional.",
             "Excel's ROUND rounds halves away from zero, while Python and some hand methods use banker's rounding. "
             "The generator uses Excel's rule.",
             "The 40-cost passage from B to A and the passages into dead-end caves are decoys.",
