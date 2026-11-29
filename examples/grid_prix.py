@@ -167,9 +167,7 @@ def make_case(seed: int = 5) -> Case:
             "So the cell where you turn into a shortcut is a corner for you, even if the main loop goes straight there.",
             "Slipstream: if at the start of the tick another racer who is still racing is physically on one of the next "
             "two cells of your route (the same cell on the map, whatever lap or route they are on), your top speed is "
-            "1 higher this tick. (Racers may share a cell.) "
-            "In other words: if at the start of the tick another racer who is still racing is on one of the next two cells "
-            "of your route, your top speed is 1 higher this tick.",
+            "1 higher this tick. (Racers may share a cell.)",
             "Lava ramp (Volcano Leap): if a Hopper's new speed on the ramp cell is 4 or more, they jump straight to the "
             "landing cell instead of moving normally. Nobody else can jump.",
             "Abilities: see the Racers sheet. Each changes exactly one rule above.",
