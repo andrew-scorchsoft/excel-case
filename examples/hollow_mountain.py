@@ -208,6 +208,17 @@ def make_case(seed: int = 21) -> Case:
     case = Case(
         title="Shipwreck Cove II: The Hollow Mountain", seed=seed, author="excelcase demo",
         tagline="Climb, delve, slip through hidden passages – then look up.",
+        hook="Three lookouts. Three words hidden in a cloud of crystals. You only see them if you stand in "
+             "the right place and look exactly the right way.",
+        mission=["Read the Hollow Mountain's altitude map and find what you can reach on foot.",
+                 "Find the fastest routes to the three lookouts using every way of moving in the rules: walking, "
+                 "caves, cave mouths and hidden passages.",
+                 "Build the crystal camera: fill in U, V and Vis on the Crystals sheet so the Viewport draws what a "
+                 "lookout would see.",
+                 "Point the camera from each lookout (its yaw comes from your route cost), read the three words, "
+                 "and combine them into the vault code."],
+        epilogue=("The vault swings open on a single sheet of paper, a spreadsheet printout titled 'Season 2'. "
+                  "Everyone who got this far gets a mention in the credits."),
         story=("The castle's library held a second chart: the Hollow Mountain, riddled with caves and secret "
                "tunnels. Three lookouts ring the mountain. Legend says that from each one, the crystals "
                "embedded in the rock spell a word, but only if you look in exactly the right direction.\n\n"
@@ -232,14 +243,18 @@ def make_case(seed: int = 21) -> Case:
         ])
     case.ctx.data.update(d)
 
-    l1 = case.level(1, "Contours", "Read the altitude map.")
+    l1 = case.level(1, "Contours", "Read the altitude map on the Surface sheet.",
+                    story_beat="The chart from the castle library matches the mountain in front of you, contour for contour.",
+                    breadcrumb="The lookouts sit on sheer pillars. Ropes would help. You don't have any.")
     l1.q("L1Q1", "What is the altitude of lookout A?", lambda c: alt[va[0]][va[1]],
          excel_formula=f"INDEX(Alt,{va[0] + 1},{va[1] + 1})", example=f"▶ is at altitude {alt[d['start'][0]][d['start'][1]]}.",
          explanation="Look up lookout A's square in the Journal, then INDEX the Surface grid.")
     l1.q("L1Q2", "How many surface squares are at altitude 7 or more?", lambda c: sum(x >= 7 for row in alt for x in row),
          excel_formula='COUNTIF(Alt,">=7")', explanation="COUNTIF over the altitude grid.")
 
-    l2 = case.level(2, "Climbing", "Surface only: no caves, no passages.")
+    l2 = case.level(2, "Climbing", "Surface only for this level: walking with the climb rule, no caves, no passages.",
+                    story_beat="Climbing is hard work: every metre up costs double. Going down is easy.",
+                    breadcrumb="At the bottom of the old well: a draught of cold air from somewhere far below.")
     l2.q("L2Q1", "How many surface squares can you reach from ▶ (including ▶)?", lambda c: len(surf_only),
          explanation=("Flood fill with the climb rule: repeatedly add neighbours whose altitude is ≥ 1 and differs "
                       "by ≤ 2 from a reached square, until nothing changes. Unit costs are fine here; weights "
@@ -257,14 +272,20 @@ def make_case(seed: int = 21) -> Case:
                            "RELAX(g,\"E\"), RELAX(g,\"W\"))))   // RELAX shifts g one square and adds the step cost, "
                            "or 1E9 where the climb is illegal"))
 
-    l3 = case.level(3, "Underground", "Caves and mouths now count (no hidden passages yet... unless you find them useful).")
+    l3 = case.level(3, "Underground", "Find the fastest route to lookout A. From here on, everything in the rules counts: "
+                    "walking, caves, cave mouths and hidden passages.",
+                    story_beat="The mountain is hollow. Lookout A's pillar has a shaft running straight down into the caves.",
+                    breadcrumb="Scratched on the cave wall: a list of passages that only go one way. Someone mapped these before you.")
     l3.q("L3Q1", "What is the fastest route cost from ▶ to lookout A?", lambda c: d["costs"][0],
          example=f"the cheapest way to get underground at all costs {first_cave}.",
          explanation=lambda c: (f"Lookout A is a pillar: every neighbour is ≥3 lower, so you can't climb it. The "
                                 "only way up is the cave mouth on its own square. Model two 24×24 layers (surface, "
                                 f"cave) and relax both, plus mouth links. Fastest = {d['costs'][0]}. Route on the Route sheet."))
 
-    l4 = case.level(4, "Secret ways", "Use everything, including the one-way hidden passages.")
+    l4 = case.level(4, "Secret ways", "Find the fastest routes to lookouts B and C (everything counts).",
+                    story_beat="Lookouts B and C have no shafts. The only ways up are the secret passages.",
+                    breadcrumb="Standing on all three lookouts, you notice the crystals in the rock face glinting, "
+                               "almost like letters...")
     l4.q("L4Q1", "What is the fastest route cost from ▶ to lookout B?", lambda c: d["costs"][1],
          explanation=lambda c: (f"B is also a pillar with no mouth. The only way in is a one-way passage from the caves. "
                                 f"Passages are arbitrary directed edges, so a grid-shift relaxation needs an extra step "
@@ -274,8 +295,10 @@ def make_case(seed: int = 21) -> Case:
          explanation=lambda c: (f"C can only be reached by a passage that starts on lookout A, so this route chains "
                                 f"L3's route and that passage. Fastest = {d['costs'][2]}."))
 
-    l5 = case.level(5, "The lookouts",
-                    "Implement the camera on the Crystals sheet, then point it from each lookout (yaw from the rule, "
+    l5 = case.level(5, "The lookouts", story_beat="Legend says the crystals were placed so that each word appears from "
+                    "one exact spot and one exact angle. Look from anywhere else and you see glitter.",
+                    breadcrumb="Three words. The vault door has a 15-letter keypad and a key scratched into it.",
+                    description="Implement the camera on the Crystals sheet, then point it from each lookout (yaw from the rule, "
                     "pitch from the Journal). Each lookout shows one 5-letter word.")
     for k, name in enumerate("ABC"):
         l5.q(f"L5Q{k + 1}", f"Which word do you see from lookout {name}?", (lambda kk: lambda c: d["words"][kk])(k),
@@ -287,7 +310,8 @@ def make_case(seed: int = 21) -> Case:
                  f"the screen. With a wrong route cost the camera faces noise, so the viewport checks Levels 3–4. "
                  f"See the Lookout sheet."))(k, name))
 
-    l6 = case.level(6, "The vault", "Write the three words as rows (A, B, C) of a 3×5 block of letters.")
+    l6 = case.level(6, "The vault", "Write the three words as rows (A, B, C) of a 3×5 block of letters.",
+                    story_beat="The final lock: rearrange what you've seen.")
     l6.q("L6Q1", "Read the block column by column (each column top to bottom), taking the columns in the order of the "
                  "Journal's vault key. What is the 15-letter code?",
          lambda c: vault_code(d["words"], d["vault_key"]), answer_type="text",
@@ -297,7 +321,7 @@ def make_case(seed: int = 21) -> Case:
                                 "INDEX(block, {1;2;3}, key) column by column, i.e. TOCOL(CHOOSECOLS(block, key), , TRUE)."),
          solution_formula='CONCAT(TOCOL(CHOOSECOLS(MID(words,SEQUENCE(1,5),1),key),,TRUE))')
 
-    b = case.level(99, "Tunnel rat", "Route forensics.", bonus=True, points=60)
+    b = case.level(99, "Tunnel rat", "Route forensics: inspect your fastest route to C.", bonus=True, points=60)
     b.q("B1", "How many hidden passages does the fastest route to lookout C use?",
         lambda c: sum(1 for _, labl in route_c if labl and labl.startswith("passage")),
         explanation=lambda c: "Trace the route back from C: " + " → ".join(
@@ -339,6 +363,18 @@ def make_case(seed: int = 21) -> Case:
             "Excel's ROUND rounds halves away from zero, while Python and some hand methods use banker's rounding. "
             "The generator uses Excel's rule.",
             "The 40-cost passage from B to A and the passages into dead-end caves are decoys.",
+        ],
+        "Fair difficulty": [
+            "The mission lists all four jobs in plain words, and every movement rule, camera formula and constant "
+            "is on the Case or Viewport sheet. There are no secret mechanics.",
+            "Levels state their scope explicitly ('surface only' in L2, 'everything counts' from L3), because an "
+            "ambiguous scope would make the case hard by obscurity rather than skill.",
+            "Debugging aids are built in: worked examples, the AHOY test view, and the viewport itself as a "
+            "self-check on route costs.",
+            "The difficulty comes from execution: modelling two layers and one-way edges in a spreadsheet, and "
+            "getting seven chained camera formulas exactly right.",
+            "Story continuity (the castle chart from part I, BERTHA-Q's crystal survey, the 'Season 2' vault) "
+            "gives players a reason to come back.",
         ],
         "Difficulty curve": "L1–2 under 5 min · L3 needs the 2-layer model · L4 needs edges · L5 needs 3D maths · L6 is a quick finish.",
         "Research background": [

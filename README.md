@@ -7,6 +7,8 @@ file. It also validates the case, grades submissions and screenshots sheets.
 
 See [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md) for the market research and the design rules the code follows.
 
+Each case is meant to be **easy to understand and hard to do**: a fun premise, a plain-language mission, story beats and breadcrumbs that pull players forward, and difficulty that comes from execution, not hidden rules. See the "Story, fun and hard but fair" section of the principles doc.
+
 ## Quick start
 
 ```bash

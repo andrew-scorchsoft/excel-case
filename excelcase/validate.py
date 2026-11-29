@@ -110,11 +110,25 @@ def validate_case(case: Case) -> Report:
     total = sum(pts)
     if total != case.total_points:
         rep.add("warning", "points-total", f"ladder points sum to {total}, case says {case.total_points}")
+    # --- story & clarity: understandable up front, hard in execution, never hard by obscurity
+    if not case.mission:
+        rep.add("error", "no-mission", "case has no mission: players must be told plainly what they are trying to do")
+    if not case.story:
+        rep.add("warning", "no-story", "case has no story")
+    if not case.hook:
+        rep.add("warning", "no-hook", "case has no hook line")
+    last_ladder = ladder[-1] if ladder else None
     for lv in case.levels:
         if not lv.questions:
             rep.add("error", "empty-level", f"level {lv.number} '{lv.title}' has no questions")
         if not lv.description:
-            rep.add("info", "no-description", f"level {lv.number} has no description")
+            rep.add("error", "no-task", f"level {lv.number} '{lv.title}' never says what to do (description)")
+        if not lv.bonus and not lv.story_beat:
+            rep.add("warning", "no-story-beat", f"level {lv.number} has no story beat")
+        if not lv.bonus and lv is not last_ladder and not lv.breadcrumb:
+            rep.add("warning", "no-breadcrumb", f"level {lv.number} has no breadcrumb leading to the next")
+    if not case.epilogue:
+        rep.add("info", "no-epilogue", "no epilogue/teaser after the final level")
     for q in case.questions:
         if not q.prompt.strip():
             rep.add("error", "empty-prompt", f"{q.id} has no prompt")
@@ -189,6 +203,13 @@ def validate_workbook(player_path: str | Path, key_path: str | Path | None = Non
             v = wb[sheet][coord.replace("$", "")].value
             if v not in (None, ""):
                 rep.add("error", "answer-leak", f"{nm} ({sheet}!{coord}) is pre-filled with {v!r}")
+    # clarity: every "<Name> sheet" the player is told about must exist in *their* file
+    import re as _re
+    case_text = " ".join(str(c.value) for row in wb.worksheets[0].iter_rows() for c in row if isinstance(c.value, str))
+    names_lower = {n.lower() for n in wb.sheetnames}
+    for m in set(_re.findall(r"\b([A-Z][A-Za-z]+) sheet", case_text)):
+        if m.lower() not in names_lower and m.lower() not in ("the", "each", "this", "every", "any", "a"):
+            rep.add("error", "dangling-sheet-reference", f"case text mentions the '{m}' sheet, which the player file lacks")
     # leak scan: distinctive text answers should not appear verbatim in the player file
     distinctive = {qid: str(s["answer"]) for qid, s in key.items()
                    if s["answer_type"] == "text" and len(str(s["answer"])) >= 5}

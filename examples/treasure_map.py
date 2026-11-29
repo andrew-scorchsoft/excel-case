@@ -59,20 +59,33 @@ def terrain_at(d, i, j):
 
 def make_case(seed: int = 7) -> Case:
     d = generate(seed)
-    case = Case(title="Shipwreck Cove", tagline="Chart the island. Find the gems. Reach the castle.",
-                seed=seed, author="excelcase demo",
-                story=("You wash up on an uncharted island. The ship's last surviving map is on the "
-                       "Map sheet; each square is coded by terrain (D deep water, W water, S sand, "
-                       "G grass, F forest, M mountain). Icons mark your landing point ▶, gems 💎 and "
-                       "the castle 🏰.\n\nThe captain's log on the Log sheet lists the moves you made "
-                       "before the storm wiped your memory."),
-                rules=["Map coordinates use the rulers: columns A..AD, rows 1..30 (e.g. C7).",
-                       "N is up, S is down, E is right, W is left.",
-                       "A move that would leave the map stops at the edge (the step still counts as taken).",
-                       "Icon squares count as their own terrain code '*' with movement cost 1."])
+    case = Case(
+        title="Shipwreck Cove", tagline="Chart the island. Find the gems. Reach the castle.",
+        seed=seed, author="excelcase demo",
+        hook="You wake on a beach with no memory, holding a soggy log in your own handwriting. "
+             "Apparently you've been here before.",
+        story=("The storm took the ship, the crew and most of your memory. It left you a map and a captain's log, "
+               "and the log is written in YOUR handwriting: 40 moves made across this island, by you, before the "
+               "wreck. Somewhere on the island, someone has lit a fire in an old castle.\n\n"
+               "The Map sheet is the island, one square per cell, each coded by terrain (D deep water, W water, "
+               "S sand, G grass, F forest, M mountain). Icons mark where you woke ▶, the gems 💎 scattered inland, "
+               "and the castle 🏰. The Log sheet lists your forgotten moves."),
+        mission=["Survey the island using the terrain codes on the Map sheet.",
+                 "Replay your own log, move by move from ▶, to find out where you went before the storm.",
+                 "Work out what that walk cost you and which gems were within reach.",
+                 "Find the quickest way to the castle on foot."],
+        rules=["Map coordinates use the rulers: columns A..AD, rows 1..30 (e.g. C7).",
+               "N is up, S is down, E is right, W is left.",
+               "A move that would leave the map stops at the edge (the step still counts as taken).",
+               "Icon squares count as their own terrain code '*' with movement cost 1."],
+        epilogue=("The castle is empty, but warm. On the library table lies a second chart, of a mountain riddled "
+                  "with tunnels, and three words underlined: LOOK UP, LOOKOUT. "
+                  "To be continued in Shipwreck Cove II: The Hollow Mountain."))
     case.ctx.data.update(d)
 
-    l1 = case.level(1, "Survey", "Get to know the map.")
+    l1 = case.level(1, "Survey", "Use the Map sheet's terrain codes to answer two warm-up questions.",
+                    story_beat="Dawn. Before you go anywhere, you need to know where the sea ends and the island begins.",
+                    breadcrumb="Half-buried in the sand by your feet: your own log, the ink still running.")
     l1.q("L1Q1", "How many squares are water of either kind (D or W)?",
          lambda c: sum(v in ("D", "W") for row in c["grid"] for v in row),
          excel_formula='COUNTIF(Map,"D")+COUNTIF(Map,"W")',
@@ -83,7 +96,9 @@ def make_case(seed: int = 7) -> Case:
          excel_formula="INDEX(Map,12,17)", example=f"square A1 is '{d['grid'][0][0]}'.",
          explanation="Q is the 17th column of the map, so read row 12, column 17 of the Map range.")
 
-    l2 = case.level(2, "The log", "Replay the moves from the captain's log, starting at ▶.")
+    l2 = case.level(2, "The log", "Replay the moves from the captain's log, starting at ▶.",
+                    story_beat="Forty moves in your own scrawl. Past-you clearly knew where they were going. Present-you does not.",
+                    breadcrumb="Your boots are full of sand and your legs are screaming. What did past-you put them through?")
     l2.q("L2Q1", "After all 40 moves of the log, which square are you on?", lambda c: label(walk(c.data)[-1]),
          answer_type="text", example=f"after the first 3 moves you are on {label(walk(d, 3)[-1])}.",
          explanation=lambda c: (f"Start at ▶ ({label(c['start'])}). Each move is a straight line, so clamping the "
@@ -95,7 +110,9 @@ def make_case(seed: int = 7) -> Case:
                            'MIN(30,MAX(1,INDEX(p,2)+INDEX(dc,i)*INDEX(Log[Steps],i)))))),'
                            'SUBSTITUTE(ADDRESS(1,INDEX(p,2),4),"1","")&INDEX(p,1))   // r0,c0 = position of ▶'))
 
-    l3 = case.level(3, "Weary legs", "Entering a square costs energy: S/G/* 1, F 2, W 3, M 5, D 8.")
+    l3 = case.level(3, "Weary legs", "Entering a square costs energy: S/G/* 1, F 2, W 3, M 5, D 8.",
+                    story_beat="The quartermaster kept an energy ledger for every sailor. Old habits: tot up your own.",
+                    breadcrumb="Where the log ends, the old gem-compass on your belt starts to tick.")
     l3.q("L3Q1", "What is the total energy spent over the whole log (every single step)?",
          lambda c: sum(COST[terrain_at(c.data, i, j)] for i, j in walk(c.data)),
          example=f"the first move costs {sum(COST[terrain_at(d, i, j)] for i, j in walk(d, 1))} energy.",
@@ -103,7 +120,9 @@ def make_case(seed: int = 7) -> Case:
                       "blocked at the edge re-enters the same square and is still paid for. The Route sheet "
                       "lists the cost of every move."))
 
-    l4 = case.level(4, "Gem radar", "Distance is Manhattan distance |Δrow| + |Δcol|.")
+    l4 = case.level(4, "Gem radar", "Distance is Manhattan distance |Δrow| + |Δcol|.",
+                    story_beat="The compass only senses gems within a few squares. Past-you was standing on a fortune.",
+                    breadcrumb="From the ridge you see it plainly now: smoke rising from the castle. Someone is home.")
     def near(c, k=6):
         ei, ej = walk(c.data)[-1]
         return sum(abs(i - ei) + abs(j - ej) <= k for i, j in c["gems"])
@@ -115,7 +134,9 @@ def make_case(seed: int = 7) -> Case:
          answer_type="text",
          explanation="Score each 💎 as distance×10000 + row×100 + column, so the tie-breaks are built in, and take the minimum.")
 
-    l5 = case.level(5, "Path to the castle", "You can step N/S/E/W. Mountains (M) and deep water (D) are impassable.")
+    l5 = case.level(5, "Path to the castle", "Find the fewest steps from ▶ to 🏰. You can step N/S/E/W. "
+                    "Mountains (M) and deep water (D) are impassable.",
+                    story_beat="Night is coming. You need the shortest walk to that fire, not the scenic route.")
     def shortest(c):
         dist = gen.bfs(c["grid"], c["start"], lambda v: v not in ("M", "D"))
         return dist.get(c["castle"], -1)
@@ -125,7 +146,7 @@ def make_case(seed: int = 7) -> Case:
                       "over k = 1…n grows a 0/1 'reached' grid with shifted copies (DROP/VSTACK/HSTACK). "
                       "One shortest path is drawn on the Route sheet."))
 
-    b = case.level(99, "Cartographer", "One for the map nerds.", bonus=True, points=50)
+    b = case.level(99, "Cartographer", "One for the map nerds: a column-by-column count.", bonus=True, points=50)
     b.q("B1", "Which column letter contains the most forest (F) squares? (ties: leftmost)",
         lambda c: sheets.col(1 + max(range(COLS), key=lambda j: (sum(c['grid'][i][j] == 'F' for i in range(ROWS)), -j))),
         answer_type="text", explanation="Count F in each column (BYCOL + COUNTIF) and take the first maximum.",
@@ -154,6 +175,14 @@ def make_case(seed: int = 7) -> Case:
             "Counting a blocked step as free gives a wrong L3; the rules say it still costs energy.",
             "L5 can be done by hand on a 30×30 map, but it is slow. Players with a BFS LAMBDA ready finish in seconds; "
             "the sequel (Hollow Mountain) is designed to break exactly that LAMBDA.",
+        ],
+        "Fair difficulty": [
+            "Everything needed is on screen: terrain codes, costs, edge behaviour and the coordinate system are "
+            "spelled out, and L1–L4 each come with a worked example to check against.",
+            "Difficulty comes from execution, not hidden rules: replaying 40 moves without an off-by-one, pricing "
+            "every single step, and finally a search that has to loop until done.",
+            "The amnesia story gives a reason to replay the log (it's your own past) and the castle smoke gives "
+            "a reason to want the last level.",
         ],
         "Difficulty curve": "L1–L2 everyone · L3–L4 confident users · L5 LAMBDA users · Bonus is quick if you know BYCOL.",
     }

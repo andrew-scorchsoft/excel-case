@@ -16,15 +16,17 @@ from excelcase.model import _split  # noqa: E402
 def tiny_case(seed=1):
     r = gen.rng(seed)
     rolls = gen.dice(50, r)
-    case = Case("Tiny", seed=seed, total_points=100, design_notes={
-        "Concept": "Dice counting.", "Intended approach": "COUNTIF and SUM.", "Why it's designed this way": "Smoke test."})
+    case = Case("Tiny", seed=seed, total_points=100, story="Dice night.", hook="Roll with it.",
+                mission=["Count and add the dice on the Data sheet."], design_notes={
+        "Concept": "Dice counting.", "Intended approach": "COUNTIF and SUM.", "Why it's designed this way": "Smoke test.",
+        "Fair difficulty": "All rules stated."})
     case.ctx.data["rolls"] = rolls
-    l1 = case.level(1, "Count", "Count things.")
+    l1 = case.level(1, "Count", "Count things.", story_beat="The dice hit the table.", breadcrumb="Then add them up.")
     l1.q("L1Q1", "How many sixes?", lambda c: c["rolls"].count(6), excel_formula="COUNTIF(Rolls,6)",
          example="there are 3 ones in the first 20 rolls.")
-    l2 = case.level(2, "Sum", "Add things.")
+    l2 = case.level(2, "Sum", "Add things.", story_beat="Totals.", breadcrumb="Odd or even?")
     l2.q("L2Q1", "Sum of rolls?", lambda c: sum(c["rolls"]), excel_formula="SUM(Rolls)")
-    l3 = case.level(3, "Text", "Words.")
+    l3 = case.level(3, "Text", "Words.", story_beat="The final call.")
     l3.q("L3Q1", "Parity of the sum?", lambda c: "EVEN" if sum(c["rolls"]) % 2 == 0 else "ODD",
          answer_type="text", excel_formula='IF(ISEVEN(SUM(Rolls)),"EVEN","ODD")')
     return case
@@ -288,3 +290,30 @@ def test_hollow_mountain_excel_viewport_end_to_end(tmp_path):
     cam = hm.BASE_CAM
     img = np.array([[ws.cell(4 + v, 6 + u).value for u in range(cam.W)] for v in range(cam.H)])
     assert np.array_equal(img, text_bitmap(b.case.ctx.data["words"][0], cam.W, cam.H))
+
+
+
+# ---- story & clarity ------------------------------------------------------------------
+def test_story_elements_required():
+    case = tiny_case(); case.mission = []
+    case.levels[0].description = ""
+    case.levels[1].breadcrumb = ""
+    codes = {i.code: i.severity for i in validate.validate_case(case).issues}
+    assert codes["no-mission"] == "error" and codes["no-task"] == "error" and "no-breadcrumb" in codes
+
+
+def test_dangling_sheet_reference(tmp_path):
+    case = tiny_case(); case.story = "Clues are on the Treasure sheet."
+    b = CaseBuilder(case); b.data_sheet("Data")
+    paths = b.save(tmp_path / "t.xlsx")
+    rep = validate.validate_workbook(paths["player"], paths["key"])
+    assert any(i.code == "dangling-sheet-reference" and "Treasure" in i.message for i in rep.issues)
+
+
+def test_format_hints_and_story_rendered(tmp_path):
+    from openpyxl import load_workbook
+    b, paths = build_tiny(tmp_path)
+    text = [str(c.value) for row in load_workbook(paths["player"])["Case"].iter_rows() for c in row if c.value]
+    assert "whole number" in text and "text (any case)" in text
+    assert any(t.startswith("Your mission") for t in text) and any(t.startswith("➜") for t in text)
+    assert any(t.startswith("What to do:") for t in text)

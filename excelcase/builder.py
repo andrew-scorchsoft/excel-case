@@ -106,10 +106,22 @@ class CaseBuilder:
         ws.cell(r, 2, meta).font = Font(name=t.font, size=10, color=t.muted)
         r += 2
 
+        if case.hook:
+            ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=last)
+            apply(ws.cell(r, 2, case.hook), font=Font(name=t.font, size=14, bold=True, italic=True, color=t.accent),
+                  alignment=WRAP)
+            ws.row_dimensions[r].height = 22 * max(1, -(-len(case.hook) // 95))
+            r += 2
         if case.story:
             banner(ws, r, "The story", 2, last, t); r += 1
             for para in case.story.strip().split("\n\n"):
                 r = write_paragraph(ws, r, 2, para.strip(), last - 1)
+            r += 1
+        if case.mission:
+            banner(ws, r, "Your mission (what you need to do)", 2, last, t); r += 1
+            for k, item in enumerate(case.mission, start=1):
+                r = write_paragraph(ws, r, 2, f"{k}.  {item}", last - 1,
+                                    style=dict(font=Font(name=t.font, size=11, bold=True, color=t.text), alignment=WRAP))
             r += 1
         if case.rules:
             banner(ws, r, "Rules", 2, last, t); r += 1
@@ -135,9 +147,13 @@ class CaseBuilder:
             pts = sum(q.points for q in lv.questions)
             label = "Bonus" if lv.bonus else f"Level {lv.number}"
             banner(ws, r, f"{label} – {lv.title}   ({pts} pts)", 2, last, t); r += 1
+            if lv.story_beat:
+                r = write_paragraph(ws, r, 2, lv.story_beat.strip(), last - 1,
+                                    style=dict(font=Font(name=t.font, italic=True, color="595959"),
+                                               fill=fill(t.accent_light), alignment=WRAP))
             if lv.description:
-                for para in lv.description.strip().split("\n\n"):
-                    r = write_paragraph(ws, r, 2, para.strip(), last - 1)
+                for k, para in enumerate(lv.description.strip().split("\n\n")):
+                    r = write_paragraph(ws, r, 2, ("What to do: " if k == 0 else "") + para.strip(), last - 1)
             for j, h in ((2, "#"), (_PROMPT_FIRST, "Question"), (_ANS_COL, "Answer"), (_PTS_COL, "Pts")):
                 apply(ws.cell(r, j, h), **t.header())
             ws.merge_cells(start_row=r, start_column=_PROMPT_FIRST, end_row=r,
@@ -145,7 +161,16 @@ class CaseBuilder:
             r += 1
             for q in lv.questions:
                 r = self._render_question(ws, r, q)
+            if lv.breadcrumb:
+                r = write_paragraph(ws, r, 2, f"➜  {lv.breadcrumb.strip()}", last - 1,
+                                    style=dict(font=Font(name=t.font, italic=True, bold=True, color="C55A11"),
+                                               alignment=WRAP))
             r += 1
+        if case.epilogue:
+            banner(ws, r, "Epilogue", 2, last, t); r += 1
+            r = write_paragraph(ws, r, 2, case.epilogue.strip(), last - 1,
+                                style=dict(font=Font(name=t.font, italic=True, color="595959"),
+                                           fill=fill(t.accent_light), alignment=WRAP))
         ws.freeze_panes = "A2"
 
     def _render_question(self, ws: Worksheet, r: int, q: Question) -> int:
@@ -161,8 +186,9 @@ class CaseBuilder:
         r += 1
         if q.example:
             write_paragraph(ws, r, _PROMPT_FIRST, f"Example: {q.example}", _PROMPT_COLS, style=t.example())
-            r += 1
-        return r
+        fh = ws.cell(r, _ANS_COL, q.format_hint())
+        apply(fh, font=Font(name=t.font, size=8, italic=True, color=t.muted), alignment=Alignment(horizontal="center", vertical="top"))
+        return r + 1
 
     # ---- output -----------------------------------------------------------------
     def build(self) -> Workbook:

@@ -23,7 +23,7 @@ from typing import Any, Callable, Literal
 
 AnswerType = Literal["number", "text"]
 
-DESIGN_SECTIONS = ("Concept", "Intended approach", "Why it's designed this way")
+DESIGN_SECTIONS = ("Concept", "Intended approach", "Why it's designed this way", "Fair difficulty")
 OPTIONAL_DESIGN_SECTIONS = ("Traps & alternative routes", "Difficulty curve", "Research background")
 
 
@@ -40,10 +40,23 @@ class Question:
     excel_formula: str | None = None          # optional reference formula, recalculated by LibreOffice to cross-check
     hint: str | None = None                   # not shown to players; for designers/reviewers
     explanation: str | Callable[["CaseContext"], str] | None = None   # "how it's solved", solution file only
+    answer_format: str | None = None          # shown under the answer cell; derived if None (clarity > obscurity)
     solution_formula: str | None = None       # display-only formula for the solution (may use LAMBDA/LET etc.)
 
     def solve(self, ctx: "CaseContext") -> Any:
         return self.solver(ctx) if callable(self.solver) else self.solver
+
+    def format_hint(self) -> str:
+        """What a valid answer looks like. Players should never lose points guessing the format."""
+        if self.answer_format:
+            return self.answer_format
+        if self.answer_type == "number":
+            if not self.tolerance:
+                return "whole number"
+            import math
+            dp = max(0, math.ceil(-math.log10(self.tolerance * 2) - 1e-9))
+            return f"number to {dp} decimals" if dp else f"number (±{self.tolerance:g})"
+        return "text" + (" (case-sensitive)" if self.case_sensitive else " (any case)")
 
     def explain(self, ctx: "CaseContext") -> str:
         e = self.explanation
@@ -63,6 +76,8 @@ class Level:
     questions: list[Question] = field(default_factory=list)
     points: int = 0                           # total points for the level
     bonus: bool = False
+    story_beat: str = ""                      # flavour: what's happening in the story as this level opens
+    breadcrumb: str = ""                      # teaser shown after the level: the pull towards the next one
 
     def q(self, *args, **kwargs) -> Question:
         """Fluent helper: level.q("L1Q1", "How many ...?", solver=...)."""
@@ -88,6 +103,9 @@ class Case:
     tagline: str = ""
     story: str = ""
     rules: list[str] = field(default_factory=list)
+    hook: str = ""                            # one irresistible line: why should I care?
+    mission: list[str] = field(default_factory=list)   # plain-language "what you must do", no puzzles here
+    epilogue: str = ""                        # teaser after the last level (sequel, twist, next case)
     levels: list[Level] = field(default_factory=list)
     time_limit_minutes: int = 30
     total_points: int = 1000
@@ -99,8 +117,9 @@ class Case:
     design_notes: dict[str, Any] = field(default_factory=dict)
 
     def level(self, number: int, title: str, description: str = "", points: int = 0,
-              bonus: bool = False) -> Level:
-        lvl = Level(number, title, description, points=points, bonus=bonus)
+              bonus: bool = False, story_beat: str = "", breadcrumb: str = "") -> Level:
+        lvl = Level(number, title, description, points=points, bonus=bonus,
+                    story_beat=story_beat, breadcrumb=breadcrumb)
         self.levels.append(lvl)
         return lvl
 

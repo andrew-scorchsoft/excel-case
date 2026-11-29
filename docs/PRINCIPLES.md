@@ -42,6 +42,47 @@ British battle "Whodunnit"), and press coverage (PCWorld, TechRadar, The Registe
    *wrong by definition* (the case defines the algorithm, as with the vault's
    indexed search). `assert_forces_approach` turns that into a test.
 
+## Story, fun and "hard but fair"
+
+A case should be **easy to understand and hard to do**. Players should know
+exactly what they're trying to compute within a minute of reading the intro;
+the challenge is in *executing* it under time pressure, never in guessing
+hidden rules.
+
+The framework enforces the structure (`validate_case`, `validate_workbook`):
+
+| Element | Field | Purpose | Check |
+|---|---|---|---|
+| Hook | `Case.hook` | One line that makes people want to start | warning if missing |
+| Story | `Case.story` | A world with a reason to care | warning if missing |
+| Mission | `Case.mission` | Plain-language list of what to do, with no puzzle in the wording | **error** if missing |
+| Task per level | `Level.description` | Shown as "What to do:" | **error** if missing |
+| Story beat | `Level.story_beat` | What's happening as the level opens | warning if missing |
+| Breadcrumb | `Level.breadcrumb` | A teaser for the next level | warning if missing (except last) |
+| Epilogue | `Case.epilogue` | Pay-off plus a hook to the next case | info |
+| Answer format | `Question.format_hint()` | Shown under every answer cell ("whole number", "number to 4 decimals", "text") | automatic |
+| Sheet references | – | Every "X sheet" the player is told about must exist in their file | **error** |
+| Design notes | `design_notes["Fair difficulty"]` | Why it's hard *and* fair | **error** if missing |
+
+Guidelines that the checks can't fully enforce:
+
+- **Concept first.** Each case is one memorable idea with a personality: an
+  amnesiac retracing their own footsteps, a lazy museum robot (MUSE), a crashed
+  quantum drill (BERTHA-Q), crystals that spell words from one exact angle.
+- **The story explains the maths.** MUSE's laziness *is* approximate search;
+  BERTHA's "gems fade if you dig too late" *is* Grover overshoot. When the
+  story and the algorithm match, the rules are easier to remember.
+- **Breadcrumbs pull forward.** End each level with a question the next level
+  answers ("Your legs are screaming. What did past-you put them through?").
+- **Scope is explicit.** "Surface only for this level", "everything counts from
+  here". Ambiguous scope is the most common accidental obscurity.
+- **Self-checks over secrecy.** Worked examples, test views (AHOY) and
+  self-verifying mechanics (route cost → camera angle) let players know
+  they're on track without being told the answer.
+- **A connected universe.** Epilogues link the cases (Shipwreck Cove → Hollow
+  Mountain; MUSE → BERTHA-Q → Hollow Mountain's crystal survey) so finishing
+  one case makes people want the next.
+
 ## Research-flavoured cases that pre-made LAMBDAs won't cover
 
 Top players bring a library of LAMBDAs (grid walkers, parsers, BFS, sorting
