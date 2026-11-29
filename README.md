@@ -17,6 +17,8 @@ python examples/treasure_map.py     # visual map case  -> out/treasure_map/
 python examples/vector_vault.py     # complexity-forcing vector-search case -> out/vector_vault/
 python examples/qubit_quarry.py     # quantum-circuit + Grover case (insight beats brute force) -> out/qubit_quarry/
 python examples/hollow_mountain.py  # sequel: altitude/caves/passages pathfinding + 3D voxel viewport -> out/hollow_mountain/
+python examples/irreducible_tower.py # Wolfram-style cellular automata: stairs (simulate) vs lifts (find the law)
+python examples/grid_prix.py        # kart championship: 3 tracks, 8 racers, predict every race and the title
 python -m pytest -q
 ```
 
@@ -79,6 +81,8 @@ Each question can carry two formulas:
 | `complexity` | Excel limits and cost models; checks that the naive approach fails and the intended one works |
 | `validate` | Design checks, workbook checks (leaks, limits, names), determinism, formula cross-check through LibreOffice, grading |
 | `voxels` | 3D voxel scenes for cell-pixel viewports: camera maths (with Excel twins of each step), 5×7 pixel font, anamorphic hidden-word scenes with decoys, scene checks, animated GIF orbits |
+| `automata` | Elementary cellular automata (Wolfram codes), checksums, Rule 90 bit rule, cycle detection, Rule 184 free flow |
+| `racing` | Deterministic kart-race engine (tracks from ASCII maps, corners from geometry, slipstream, surfaces, abilities, championship) |
 | `render` | Screenshots: a fast Pillow renderer (fills, fonts, borders, merges, emoji, conditional formatting) and a LibreOffice → PDF → PNG renderer; `montage` |
 | `recalc` | Headless LibreOffice recalculation (openpyxl never computes formulas) |
 
@@ -91,6 +95,17 @@ python -m excelcase shot   out/treasure_map/shipwreck_cove.xlsx --sheet Map --sc
 python -m excelcase shot   out/treasure_map/shipwreck_cove.xlsx --sheet Map --lo   # LibreOffice render
 python -m excelcase recalc some.xlsx
 ```
+
+## Quality bar (enforced by `validate`)
+
+Cases are scored against the panel rubric in [`docs/RUBRIC.md`](docs/RUBRIC.md). The validator automatically enforces its checkable parts:
+- **Guessability gate:** an answer worth 5% or more of the points with fewer than about 50 plausible values is an error.
+- **Wrong-answer map:** every listed mistake must give a distinct, wrong answer, so the data really tests each rule.
+- **Excel precision:** no number over 15 significant digits.
+- **Leaks:** no solution content in the player file, no dangling sheet references.
+- **Required story and design sections**, including Fair difficulty.
+
+Generators retry seeds until the data tests the rules.
 
 ## Known limits
 

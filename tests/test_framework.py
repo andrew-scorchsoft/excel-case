@@ -381,3 +381,39 @@ def test_future_functions_prefixed():
     from excelcase.sheets import xl_formula
     assert xl_formula("=BITAND(1,FILTER(A1:A3,B1:B3))") == "=_xlfn.BITAND(1,_xlfn.FILTER(A1:A3,B1:B3))"
     assert xl_formula('="BITAND(" & SUM(A1)') == '="BITAND(" & SUM(A1)'
+
+
+# ---- Grid Prix & new validator checks ----------------------------------------------------------
+def test_racing_rules():
+    from excelcase.racing import Racer, Track, race
+    rows = ["......", ".Srii.", ".r..r.", ".rrrr.", "......"]
+    t = Track("mini", rows)
+    assert t.n == 10 and t.surface[0] == "S" and sum(t.corner) == 4
+    a = Racer("A", "A", "a", 3, 1, 5)
+    res = race(t, [a], ["A"], laps=1)
+    speeds = [snap["A"][1] for snap in res.history]
+    assert speeds[:3] == [1, 2, 2]          # accelerate; on ice (cell 3) speed is frozen
+    skater = Racer("S", "S", "s", 3, 1, 5, "Skater")
+    assert race(t, [skater], ["S"], laps=1).history[2]["S"][1] == 3
+
+
+def test_slipstream_and_synchronous_updates_matter():
+    import grid_prix as gp
+    from excelcase.racing import race
+    d = gp.generate(5)
+    for t, g, rr in zip(gp.TRACKS, d["grids"], d["results"]):
+        assert race(t, gp.RACERS, g, 3, synchronous=False).order != rr.order
+        assert race(t, gp.RACERS, g, 3, slipstream=False).order != rr.order
+
+
+def test_grid_prix_example(tmp_path):
+    import grid_prix as gp
+    b, paths = gp.build(5, tmp_path)
+    assert validate.full_check(b, paths, formulas=False).ok
+
+
+def test_excel_precision_and_escape_checks():
+    case = tiny_case()
+    case.story = "Reach floor 1,000,000,000,000,675 and read it.\\n\\nThen stop."
+    codes = {i.code for i in validate.validate_case(case).issues}
+    assert {"excel-precision", "escaped-newline"} <= codes

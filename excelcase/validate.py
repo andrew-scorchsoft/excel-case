@@ -165,6 +165,11 @@ def validate_case(case: Case) -> Report:
         if q.points >= 0.05 * total_pts and space is not None and space < 50:
             rep.add("error", "guessable", f"{q.id} ({q.points} pts, {100 * q.points / total_pts:.0f}%) has only "
                     f"~{space} plausible answers; ask for a checksum/aggregate, or declare answer_space≥50 if wrong")
+    # stray escape sequences (a literal backslash-n) in player-facing text
+    for t in [case.story, case.hook, case.epilogue, *case.rules, *case.mission, *(q.prompt for q in case.questions),
+              *(lv.description for lv in case.levels), *(lv.story_beat for lv in case.levels)]:
+        if t and "\\n" in t:
+            rep.add("error", "escaped-newline", f"literal \\n in player text: {t[:60]!r}…")
     # Excel precision: numbers players must type or receive must fit 15 significant digits
     import re as _re
     texts = [case.story, *case.rules, *(q.prompt for q in case.questions),
