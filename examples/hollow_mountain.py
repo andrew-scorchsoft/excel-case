@@ -75,6 +75,21 @@ def route(d, goal, **kw):
     return dist.get(goal), gen.path_to(prev, goal) if goal in dist else []
 
 
+def grand_tour(d, fixed=None):
+    """Cheapest walk from the start visiting all three lookouts (any order unless `fixed`)."""
+    from itertools import permutations
+    pts = {"S0": ("S", *d["start"]), **{n: ("S", *v) for n, v in zip("ABC", d["vantages"])}}
+    dist = {k: gen.dijkstra(node, neighbours_factory(d))[0] for k, node in pts.items()}
+    best, best_order = float("inf"), None
+    for order in ([fixed] if fixed else permutations("ABC")):
+        cost, cur = 0, "S0"
+        for nxt in order:
+            cost += dist[cur].get(pts[nxt], float("inf")); cur = nxt
+        if cost < best:
+            best, best_order = cost, order
+    return best, best_order
+
+
 # ---- generation -------------------------------------------------------------------------
 def _try_generate(r) -> dict | None:
     v = gen.value_noise(N, N, r, scale=6)
@@ -180,7 +195,12 @@ def generate(seed: int) -> dict:
     words = r.sample(WORDS, 3)
     d["cams"] = [replace(BASE_CAM, yaw=y, pitch=p) for y, p in zip(yaws, pitches)]
     d["words"] = words
-    d["corrections"] = [(y - 10 * c) % 360 for y, c in zip(yaws, d["costs"])]
+    # Panel fix (CS review): every camera angle depends on ONE key = costA·costB·costC, so a blind sweep can
+    # recover at most key MOD 360 / MOD 21, never an individual route cost. Pitch is keyed too (2-D search).
+    key = d["costs"][0] * d["costs"][1] * d["costs"][2]
+    d["key"] = key
+    d["corrections"] = [(y - key) % 360 for y in yaws]
+    d["tilts"] = [(p - 5 - key) % 21 for p in pitches]
     views = [(BASE_CAM, TEST_WORD), *zip(d["cams"], words)]
     d["voxels"] = anamorphic_scene(views, r, n_noise=1200, n_decoys_per_view=110)
     issues = check_scene(d["voxels"], views)
@@ -233,17 +253,19 @@ def make_case(seed: int = 21) -> Case:
             "Cave move N/S/E/W between two open '.' squares: cost 1. Altitude doesn't matter underground.",
             f"Cave mouth (Journal): switch between surface and cave on the same square, either way, cost {MOUTH_COST}.",
             "Hidden passage (Journal): one-way, from its From square/layer to its To square/layer, at its cost.",
-            "Fastest route = smallest total cost using any mix of the above.",
+            "Fastest route = smallest total cost using any mix of the above. You reach a lookout when you stand on "
+            "its square on the SURFACE layer.",
             "Camera: X1 = X·cos(yaw) − Z·sin(yaw);  Z1 = X·sin(yaw) + Z·cos(yaw);  Y2 = Y·cos(pitch) − Z1·sin(pitch);  "
             "D = R + Y·sin(pitch) + Z1·cos(pitch). Angles are in degrees.",
             "Pixel: U = ROUND(F·X1/D, 0) + CX;  V = CY − ROUND(F·Y2/D, 0). A crystal is visible only if "
             "NEAR ≤ D ≤ FAR and the pixel lies on the screen (1 ≤ U ≤ W, 1 ≤ V ≤ H). Constants are on the Viewport sheet.",
             "Fill the yellow U, V and Vis (1/0) columns on the Crystals sheet; the Viewport lights up by itself.",
-            "Lookout yaw = MOD(10 × (fastest route cost to that lookout) + bearing correction, 360). Pitch is in the Journal.",
+            "Lookout key = (fastest cost to A) × (fastest cost to B) × (fastest cost to C). For each lookout: "
+            "yaw = MOD(key + its bearing, 360) and pitch = 5 + MOD(key + its tilt, 21). Bearings and tilts are in the Journal.",
         ])
     case.ctx.data.update(d)
 
-    l1 = case.level(1, "Contours", "Read the altitude map on the Surface sheet.",
+    l1 = case.level(1, "Contours", "Read the altitude map on the Surface sheet.", points=60,
                     story_beat="The chart from the castle library matches the mountain in front of you, contour for contour.",
                     breadcrumb="The lookouts sit on sheer pillars. Ropes would help. You don't have any.")
     l1.q("L1Q1", "What is the altitude of lookout A?", lambda c: alt[va[0]][va[1]],
@@ -252,7 +274,7 @@ def make_case(seed: int = 21) -> Case:
     l1.q("L1Q2", "How many surface squares are at altitude 7 or more?", lambda c: sum(x >= 7 for row in alt for x in row),
          excel_formula='COUNTIF(Alt,">=7")', explanation="COUNTIF over the altitude grid.")
 
-    l2 = case.level(2, "Climbing", "Surface only for this level: walking with the climb rule, no caves, no passages.",
+    l2 = case.level(2, "Climbing", "Surface only for this level: walking with the climb rule, no caves, no passages.", points=120,
                     story_beat="Climbing is hard work: every metre up costs double. Going down is easy.",
                     breadcrumb="At the bottom of the old well: a draught of cold air from somewhere far below.")
     l2.q("L2Q1", "How many surface squares can you reach from ▶ (including ▶)?", lambda c: len(surf_only),
@@ -262,8 +284,13 @@ def make_case(seed: int = 21) -> Case:
          example=f"there are {sum(1 for n in surf_only if abs(n[1] - d['start'][0]) + abs(n[2] - d['start'][1]) <= 1)} "
                  f"reachable squares within 1 step of ▶ (including ▶).")
     well = ("S", *d["well"])
-    l2.q("L2Q2", f"What is the cheapest surface-only cost from ▶ to the old well at {lab(*d['well'])}?",
-         lambda c: surf_only[well],
+    targets = [well] + [("S", *m) for m in sorted(d["mouths"]) if ("S", *m) in surf_only]
+    l2.q("L2Q2", f"Add up the cheapest surface-only costs from ▶ to the old well ({lab(*d['well'])}) and to every "
+                 "cave mouth you can reach on foot (Journal).",
+         lambda c: sum(surf_only[t] for t in targets),
+         example=f"the cheapest surface-only cost to the old well alone is {surf_only[well]}.",
+         misreadings={"step counts instead of costs (plain BFS)": lambda c: sum(
+             gen.dijkstra(("S", *d["start"]), neighbours_factory(d, surface_only=True, unit=True))[0][t] for t in targets)},
          explanation=("Weighted shortest path (Dijkstra, or Bellman-Ford sweeps). BFS step counts are wrong "
                       "because climbing costs extra. In Excel: hold a 24×24 cost grid and REDUCE over sweeps, "
                       "each taking MIN(current, shifted neighbour + step cost) in four directions until stable. "
@@ -273,59 +300,63 @@ def make_case(seed: int = 21) -> Case:
                            "or 1E9 where the climb is illegal"))
 
     l3 = case.level(3, "Underground", "Find the fastest route to lookout A. From here on, everything in the rules counts: "
-                    "walking, caves, cave mouths and hidden passages.",
+                    "walking, caves, cave mouths and hidden passages.", points=180,
                     story_beat="The mountain is hollow. Lookout A's pillar has a shaft running straight down into the caves.",
                     breadcrumb="Scratched on the cave wall: a list of passages that only go one way. Someone mapped these before you.")
-    l3.q("L3Q1", "What is the fastest route cost from ▶ to lookout A?", lambda c: d["costs"][0],
+    l3.q("L3Q1", "What is the fastest route cost from ▶ to lookout A?", lambda c: d["costs"][0], answer_space=90,
          example=f"the cheapest way to get underground at all costs {first_cave}.",
          explanation=lambda c: (f"Lookout A is a pillar: every neighbour is ≥3 lower, so you can't climb it. The "
                                 "only way up is the cave mouth on its own square. Model two 24×24 layers (surface, "
                                 f"cave) and relax both, plus mouth links. Fastest = {d['costs'][0]}. Route on the Route sheet."))
 
-    l4 = case.level(4, "Secret ways", "Find the fastest routes to lookouts B and C (everything counts).",
+    l4 = case.level(4, "Secret ways", "Find the fastest routes to lookouts B and C (everything counts).", points=240,
                     story_beat="Lookouts B and C have no shafts. The only ways up are the secret passages.",
                     breadcrumb="Standing on all three lookouts, you notice the crystals in the rock face glinting, "
                                "almost like letters...")
-    l4.q("L4Q1", "What is the fastest route cost from ▶ to lookout B?", lambda c: d["costs"][1],
+    l4.q("L4Q1", "What is the fastest route cost from ▶ to lookout B?", lambda c: d["costs"][1], answer_space=90,
          explanation=lambda c: (f"B is also a pillar with no mouth. The only way in is a one-way passage from the caves. "
                                 f"Passages are arbitrary directed edges, so a grid-shift relaxation needs an extra step "
                                 f"per sweep: for each passage, To = MIN(To, From + cost). Fastest = {d['costs'][1]}."),
          example=f"using everything, the old well costs {full[well]} (surface only: {surf_only[well]}).")
-    l4.q("L4Q2", "What is the fastest route cost from ▶ to lookout C?", lambda c: d["costs"][2],
+    l4.q("L4Q2", "What is the fastest route cost from ▶ to lookout C?", lambda c: d["costs"][2], answer_space=90,
          explanation=lambda c: (f"C can only be reached by a passage that starts on lookout A, so this route chains "
                                 f"L3's route and that passage. Fastest = {d['costs'][2]}."))
 
     l5 = case.level(5, "The lookouts", story_beat="Legend says the crystals were placed so that each word appears from "
                     "one exact spot and one exact angle. Look from anywhere else and you see glitter.",
-                    breadcrumb="Three words. The vault door has a 15-letter keypad and a key scratched into it.",
-                    description="Implement the camera on the Crystals sheet, then point it from each lookout (yaw from the rule, "
-                    "pitch from the Journal). Each lookout shows one 5-letter word.")
+                    description="Implement the camera on the Crystals sheet, then point it from each lookout (yaw and pitch "
+                    "from the key rule). Each lookout shows one 5-letter word. Then open the vault.", points=400)
     for k, name in enumerate("ABC"):
         l5.q(f"L5Q{k + 1}", f"Which word do you see from lookout {name}?", (lambda kk: lambda c: d["words"][kk])(k),
              answer_type="text",
              example="with yaw 0 and pitch 0 the viewport must read AHOY; use it to test your camera." if k == 0 else None,
+             points=100,
              explanation=(lambda kk, nm: lambda c: (
-                 f"Yaw = MOD(10×{d['costs'][kk]} + {d['corrections'][kk]}, 360) = {d['cams'][kk].yaw:g}°, pitch "
-                 f"{d['cams'][kk].pitch:g}°. Without the NEAR/FAR test, decoy crystals on the same sight-lines flood "
-                 f"the screen. With a wrong route cost the camera faces noise, so the viewport checks Levels 3–4. "
-                 f"See the Lookout sheet."))(k, name))
+                 f"Key = {d['costs'][0]}×{d['costs'][1]}×{d['costs'][2]} = {d['key']}. Yaw = MOD({d['key']} + "
+                 f"{d['corrections'][kk]}, 360) = {d['cams'][kk].yaw:g}°, pitch = 5 + MOD({d['key']} + {d['tilts'][kk]}, 21) "
+                 f"= {d['cams'][kk].pitch:g}°. Without the NEAR/FAR test, decoy crystals on the same sight-lines flood "
+                 f"the screen. If any route cost is wrong, every lookout faces noise, so the viewport checks Levels 3–4 "
+                 f"as a whole. See the Lookout sheet."))(k, name))
 
-    l6 = case.level(6, "The vault", "Write the three words as rows (A, B, C) of a 3×5 block of letters.",
-                    story_beat="The final lock: rearrange what you've seen.")
-    l6.q("L6Q1", "Read the block column by column (each column top to bottom), taking the columns in the order of the "
-                 "Journal's vault key. What is the 15-letter code?",
-         lambda c: vault_code(d["words"], d["vault_key"]), answer_type="text",
+    l5.q("L5Q4", "Write the three words as rows (A, B, C) of a 3×5 block of letters. Read the block column by column "
+                 "(each column top to bottom), taking the columns in the order of the Journal's vault key. What is "
+                 "the 15-letter code?",
+         lambda c: vault_code(d["words"], d["vault_key"]), answer_type="text", points=100,
          example="with words ABCDE / FGHIJ / KLMNO and key 2-1-3-4-5 the code starts BGLAFK…",
          explanation=lambda c: (f"Block rows: {' / '.join(d['words'])}. Key {'-'.join(map(str, d['vault_key']))}. "
                                 f"Code = {vault_code(d['words'], d['vault_key'])}. In Excel: TEXTJOIN of "
                                 "INDEX(block, {1;2;3}, key) column by column, i.e. TOCOL(CHOOSECOLS(block, key), , TRUE)."),
          solution_formula='CONCAT(TOCOL(CHOOSECOLS(MID(words,SEQUENCE(1,5),1),key),,TRUE))')
 
-    b = case.level(99, "Tunnel rat", "Route forensics: inspect your fastest route to C.", bonus=True, points=60)
-    b.q("B1", "How many hidden passages does the fastest route to lookout C use?",
-        lambda c: sum(1 for _, labl in route_c if labl and labl.startswith("passage")),
-        explanation=lambda c: "Trace the route back from C: " + " → ".join(
-            f"{n[0]}:{lab(n[1], n[2])}" + (f" [{l}]" if l and l.startswith('passage') else "") for n, l in route_c))
+    b = case.level(99, "Grand tour", "Plan a tour of all three lookouts (a real tie-breaker).", bonus=True, points=60)
+    tour, order = grand_tour(d)
+    b.q("B1", "Starting from ▶, what is the cheapest total cost of visiting all three lookouts, in any order? "
+              "(The tour ends at the last lookout; passages and caves allowed.)", lambda c: tour,
+        explanation=lambda c: (f"Run the shortest-path engine from ▶ and from each lookout (4 runs), then try all 6 "
+                               f"orders. Best order {'→'.join(order)} costs {tour}. Note that passages are one-way, "
+                               f"so A→B and B→A differ."),
+        misreadings={"visit in order A, B, C": lambda c: grand_tour(d, fixed=("A", "B", "C"))[0],
+                     "sum of the three separate fastest costs": lambda c: sum(d["costs"])})
 
     case.design_notes = {
         "Concept": ("A sequel that uses the Shipwreck Cove map skills, then breaks the usual assumptions behind "
@@ -336,8 +367,8 @@ def make_case(seed: int = 21) -> Case:
             "Levels 3–4: turn the world into a graph with two layers (surface and cave), mouth links and one-way passages, "
             "and run a weighted shortest path. In Excel the practical shape is Bellman-Ford: a cost grid per "
             "layer, REDUCE over sweeps, neighbour shifts plus a passage-relaxation step.",
-            "Level 5: implement the camera (7 helper columns), point it with the yaw rule, read three words.",
-            "Level 6: a small transposition to combine the words.",
+            "Level 5: implement the camera (7 helper columns), point it with the key rule, read three words, then a "
+            "small transposition opens the vault (folded into L5 after the panel found a 285-point L6 too cheap).",
         ],
         "Why it's designed this way": [
             "Weights break BFS: the generator only accepts islands where the fewest-steps route costs more than the "
@@ -346,8 +377,9 @@ def make_case(seed: int = 21) -> Case:
             "reach them however clever it is. You have to model the cave layer.",
             "Passages break locality: one-way jumps aren't neighbour shifts, so a grid relaxation must be extended "
             "with an edge list. That's the conceptual leap from grid to graph.",
-            "The viewport is a self-check: yaw = f(route cost), so the words appear only if Levels 3–4 are right. "
-            "Players get feedback without seeing the answer.",
+            "The viewport is a self-check: every angle comes from the product of the three route costs, so the "
+            "words appear only if Levels 3–4 are all right. Players get feedback without seeing the answer, and "
+            "because the check is all-or-nothing it can't be inverted to leak individual costs.",
             "The clipping slab makes the camera all-or-nothing: decoy crystals sit on the same sight-lines but just "
             "outside NEAR..FAR, so skipping clipping, swapping the rotation order or using banker's rounding "
             "leaves the screen unreadable. The slab is placed in front of the origin on purpose; points near "
@@ -355,15 +387,15 @@ def make_case(seed: int = 21) -> Case:
             "A known test view (AHOY at yaw 0) lets players debug the camera before trusting their route costs.",
         ],
         "Traps & alternative routes": [
-            "Exploring by sweeping the yaw can find the words without the route costs, and that's the intended "
-            "'explore the 3D world' moment. Measured on seed 21: a word stays readable within ±1° (it just shifts "
-            "a pixel), breaks up at 2°, and is noise from 3°; between about 3° and 10° a band of glitter appears, "
-            "which works as a warmer/colder hint. So with the Journal's pitch, a coarse sweep plus refinement finds "
-            "a word in a few dozen tries. Explorers still lose the Level 3–4 points. To make exploring alone "
-            "impractical, derive the pitch from a route cost too, so the search becomes two-dimensional.",
+            "Exploration vs. leaks (panel fix): in v1 each yaw was 10×cost + a published correction, so a yaw sweep "
+            "gave back the exact route costs and leaked L3–L4. Now all six angles come from ONE key = costA·costB·costC: "
+            "a sweep can only reveal the key MOD 360 and MOD 21, never an individual cost, and a blind search must "
+            "cover yaw × pitch (about 7,500 settings per lookout) because a word is only legible within about ±1°.",
             "Excel's ROUND rounds halves away from zero, while Python and some hand methods use banker's rounding. "
             "The generator uses Excel's rule.",
             "The 40-cost passage from B to A and the passages into dead-end caves are decoys.",
+            "B1 (grand tour) replaces the v1 'count the passages' bonus, which was guessable (0–5) and not unique "
+            "when routes tied.",
         ],
         "Fair difficulty": [
             "The mission lists all four jobs in plain words, and every movement rule, camera formula and constant "
@@ -377,7 +409,8 @@ def make_case(seed: int = 21) -> Case:
             "Story continuity (the castle chart from part I, BERTHA-Q's crystal survey, the 'Season 2' vault) "
             "gives players a reason to come back.",
         ],
-        "Difficulty curve": "L1–2 under 5 min · L3 needs the 2-layer model · L4 needs edges · L5 needs 3D maths · L6 is a quick finish.",
+        "Difficulty curve": "L1–2 under 5 min · L3 needs the 2-layer model · L4 needs edges · L5 needs 3D maths and ends with "
+                            "the vault · Bonus: a 6-order tour over 4 shortest-path runs (a real tie-breaker).",
         "Research background": [
             "Shortest paths as min-plus (tropical) matrix relaxation: Bellman-Ford. Each sweep is one tropical matrix product.",
             "Anamorphic and 'shadow art' sculptures: geometry that only reads from one viewpoint (Mitra & Pauly, Shadow Art, 2009).",
@@ -454,8 +487,8 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
     sheets.write_table(jn, 2, 5, ["Passage", "From layer", "From", "To layer", "To", "Cost"],
                        [(p["id"], lay[p["from"][0]], lab(*p["from"][1:]), lay[p["to"][0]], lab(*p["to"][1:]), p["cost"])
                         for p in d["passages"]], name="Passages")
-    sheets.write_table(jn, 2, 12, ["Lookout", "Pitch", "Bearing correction"],
-                       [(n, cam.pitch, corr) for n, cam, corr in zip("ABC", d["cams"], d["corrections"])], name="Lookouts")
+    sheets.write_table(jn, 2, 12, ["Lookout", "Bearing", "Tilt"],
+                       [(n, corr, tilt) for n, corr, tilt in zip("ABC", d["corrections"], d["tilts"])], name="Lookouts")
     jn.cell(8, 12, "Vault key").font = Font(bold=True)
     jn.cell(8, 13, "-".join(map(str, d["vault_key"])))
 

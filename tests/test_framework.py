@@ -22,7 +22,7 @@ def tiny_case(seed=1):
         "Fair difficulty": "All rules stated."})
     case.ctx.data["rolls"] = rolls
     l1 = case.level(1, "Count", "Count things.", story_beat="The dice hit the table.", breadcrumb="Then add them up.")
-    l1.q("L1Q1", "How many sixes?", lambda c: c["rolls"].count(6), excel_formula="COUNTIF(Rolls,6)",
+    l1.q("L1Q1", "How many sixes?", lambda c: c["rolls"].count(6), excel_formula="COUNTIF(Rolls,6)", answer_space=51,
          example="there are 3 ones in the first 20 rolls.")
     l2 = case.level(2, "Sum", "Add things.", story_beat="Totals.", breadcrumb="Odd or even?")
     l2.q("L2Q1", "Sum of rolls?", lambda c: sum(c["rolls"]), excel_formula="SUM(Rolls)")
@@ -317,3 +317,67 @@ def test_format_hints_and_story_rendered(tmp_path):
     assert "whole number" in text and "text (any case)" in text
     assert any(t.startswith("Your mission") for t in text) and any(t.startswith("➜") for t in text)
     assert any(t.startswith("What to do:") for t in text)
+
+
+# ---- panel fixes & the Irreducible Tower --------------------------------------------------
+def test_guessable_answer_is_gate_error():
+    case = tiny_case()
+    q = case.levels[0].questions[0]
+    q.solver, q.answer_space = (lambda c: 3), None               # tiny answer on a 5%+ question
+    assert any(i.code == "guessable" for i in validate.validate_case(case).issues)
+
+
+def test_partial_amplifier_three_ways_agree():
+    import qubit_quarry as qq
+    n, d, marked = 7, 5, [3, 9, 96, 100]
+    slow, fast = qq.grover_gate_by_gate(n, marked, 12, d), qq.grover_reflection(n, marked, 12, d)
+    closed = [qq.grover_closed_form_blocks(n, d, marked, k) for k in range(13)]
+    assert all(abs(a - b) < 1e-9 and abs(a - c) < 1e-9 for a, b, c in zip(slow, fast, closed))
+
+
+def test_hollow_mountain_angles_do_not_leak_costs():
+    import hollow_mountain as hm
+    d = hm.generate(21)
+    # inverting yaw/pitch yields only key MOD 360 / MOD 21 - many cost triples share it
+    k360, k21 = d["key"] % 360, d["key"] % 21
+    triples = [(a, b, c) for a in range(10, 60) for b in range(10, 60) for c in range(10, 60)
+               if (a * b * c) % 360 == k360 and (a * b * c) % 21 == k21]
+    assert len(triples) > 100
+
+
+def test_automata_reducibility_pockets():
+    from excelcase.automata import find_cycle, floor_at, lucas_lit, run, step, is_free_flow_184, rotate
+    row = [0] * 201; row[100] = 1
+    rows = run(row, 90, 90, wrap=False)
+    assert all(rows[t][100 + x] == int(lucas_lit(t, x)) for t in range(91) for x in range(-90, 91))
+    seed = [1, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 1, 0]
+    mu, lam = find_cycle(seed, 30)
+    assert floor_at(seed, 30, mu + 5 * lam + 7) == run(seed, 30, mu + 7)[-1]
+    t = [1, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0]
+    for _ in range(20):
+        t = step(t, 184)
+    assert is_free_flow_184(t) and step(t, 184) == rotate(t, 1)
+
+
+def test_irreducible_tower_example(tmp_path):
+    import irreducible_tower as it
+    it.complexity_report()
+    b, paths = it.build(30, tmp_path)
+    assert validate.full_check(b, paths, formulas=False).ok
+
+
+@pytest.mark.slow
+def test_irreducible_tower_excel_formulas_build_rule30(tmp_path):
+    from openpyxl import load_workbook
+    import irreducible_tower as it
+    from excelcase.recalc import recalculate
+    b, paths = it.build(30, tmp_path)
+    ws = load_workbook(recalculate(paths["solution"], tmp_path / "r.xlsx"), data_only=True)["Tower"]
+    d = b.case.ctx.data
+    assert all([ws.cell(4 + 100 - f, 3 + j).value for j in range(63)] == d["stairs"][f] for f in range(101))
+
+
+def test_future_functions_prefixed():
+    from excelcase.sheets import xl_formula
+    assert xl_formula("=BITAND(1,FILTER(A1:A3,B1:B3))") == "=_xlfn.BITAND(1,_xlfn.FILTER(A1:A3,B1:B3))"
+    assert xl_formula('="BITAND(" & SUM(A1)') == '="BITAND(" & SUM(A1)'

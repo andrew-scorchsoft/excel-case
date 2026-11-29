@@ -66,6 +66,12 @@ def exact_search(d: dict) -> list[int]:
     return (np.array(d["queries"]) @ np.array(d["docs"]).T).argmax(1).tolist()
 
 
+def _fp_sum(text: str, w=(1, 2, 3)) -> int:
+    """Checksum Σ(bucket+1) over all 3-char windows of `text` (used to model misreadings)."""
+    return sum(((w[0] * ord(a) + w[1] * ord(b) + w[2] * ord(c)) % EMB_DIMS) + 1
+               for a, b, c in zip(text, text[1:], text[2:]))
+
+
 def make_case(seed: int = 11, **kw) -> Case:
     d = generate(seed, **kw)
     t0, t1, t2 = d["titles"][0], d["titles"][1], d["titles"][2]
@@ -116,11 +122,16 @@ def make_case(seed: int = 11, **kw) -> Case:
     l2 = case.level(2, "Embed it", "Compute full fingerprints (16 counts) for titles on the Library sheet.",
                     story_beat="A whole title becomes 16 numbers. Two titles with similar letters get similar numbers. That's all MUSE 'knows'.",
                     breadcrumb="If titles are vectors, 'similar' is just geometry...")
-    l2.q("L2Q1", "For title T001, what is the count in bucket 5?", lambda c: emb(t1)[5],
-         example=f"T000's fingerprint is {emb(t0)}.",
-         explanation=lambda c: f"T001's full embedding is {emb(t1)} (see the Embeddings sheet).",
+    fp_check = lambda v: sum((b + 1) * x for b, x in enumerate(v))
+    l2.q("L2Q1", "Fingerprint checksum of title T001: Σ (bucket number + 1) × count, over buckets 0–15.",
+         lambda c: fp_check(emb(t1)),
+         example=f"T000's fingerprint is {emb(t0)}, so its checksum is {fp_check(emb(t0))}.",
+         explanation=lambda c: f"T001's full fingerprint is {emb(t1)} (see the Embeddings sheet); "
+                               f"SUMPRODUCT with 1..16 gives {fp_check(emb(t1))}.",
          solution_formula=('LET(t," "&LOWER(INDEX(Library[Title],2))&" ",i,SEQUENCE(LEN(t)-2),'
-                           'b,MOD(CODE(MID(t,i,1))+2*CODE(MID(t,i+1,1))+3*CODE(MID(t,i+2,1)),16),SUM(--(b=5)))'))
+                           'b,MOD(CODE(MID(t,i,1))+2*CODE(MID(t,i+1,1))+3*CODE(MID(t,i+2,1)),16),SUM(b+1))'),
+         misreadings={"no padding spaces": lambda c: _fp_sum(t1.lower()),
+                      "weights reversed (3,2,1)": lambda c: _fp_sum(f" {t1.lower()} ", (3, 2, 1))})
     l2.q("L2Q2", "Which bucket (0..15) has the highest count summed over ALL library titles? (ties: lowest)",
          lambda c: int(np.argmax(np.sum([emb(s) for s in c['titles']], axis=0))),
          explanation=lambda c: ("Embed every title (wrap the L2Q1 logic in a LAMBDA and use BYROW/MAKEARRAY), add the "

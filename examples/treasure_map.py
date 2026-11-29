@@ -25,7 +25,27 @@ GEM, CASTLE, START = ICONS["treasure"], ICONS["castle"], ICONS["start"]
 
 
 def generate(seed: int) -> dict:
-    r = gen.rng(seed)
+    """Retry islands until the data genuinely tests the tide rule (see _tide_matters)."""
+    for attempt in range(200):
+        d = _generate_once(gen.rng(seed * 1000 + attempt))
+        if _tide_matters(d):
+            return d
+    raise RuntimeError("no island where the tide matters for this seed")
+
+
+def _tide_matters(d) -> bool:
+    def total(**kw):
+        best = tide_bfs(d, **kw)[0]
+        return sum(best.get(g, 0) for g in d["gems"]), d["castle"] in best
+    proper, castle_ok = total()
+    variants = [total(use_tide=False)[0], total(high=(0, 1))[0], total(wait=False)[0]]
+    ei, ej = walk(d)[-1]
+    on_boundary = any(abs(i - ei) + abs(j - ej) == 8 for i, j in d["gems"])   # tests '≤ 8' vs '< 8'
+    return (castle_ok and len({proper, *variants}) == 4
+            and abs(proper - variants[0]) >= 0.1 * proper and on_boundary)
+
+
+def _generate_once(r) -> dict:
     grid = [[CODES[t] for t in row] for row in gen.terrain(ROWS, COLS, r, scale=8)]
     land = ["S", "G", "F"]
     start = gen.scatter(grid, START, 1, r, allowed=["S", "G"])[0]
@@ -55,6 +75,50 @@ def label(pos) -> str:
 def terrain_at(d, i, j):
     v = d["grid"][i][j]
     return v if v in COST else "*"
+
+
+TIDE_PERIOD, HIGH_TIDE = 4, (2, 3)
+
+
+def tide_bfs(d, high=HIGH_TIDE, use_tide=True, wait=True):
+    """Fewest steps with the tide rule. State = (row, col, step MOD 4). Each step moves N/S/E/W or waits.
+    After step k with k MOD 4 in `high` it is high tide and you may not be on a W square. M and D are never allowed.
+    Returns ({(i, j): fewest steps}, (dist, prev)) - first arrival at each square in any tide phase."""
+    from collections import deque
+    g = d["grid"]
+    def ok(i, j, k):
+        v = g[i][j]
+        if v in ("M", "D"):
+            return False
+        if use_tide and v == "W" and k % TIDE_PERIOD in high:
+            return False
+        return True
+    start = (*d["start"], 0)
+    dist, prev, best = {start: 0}, {start: None}, {d["start"]: 0}
+    q = deque([start])
+    while q:
+        i, j, par = q.popleft()
+        k = dist[(i, j, par)] + 1
+        for di, dj in ((((0, 0),) if wait else ()) + tuple(gen.DIRS.values())):
+            a, b = i + di, j + dj
+            nxt = (a, b, k % TIDE_PERIOD)
+            if 0 <= a < ROWS and 0 <= b < COLS and nxt not in dist and ok(a, b, k):
+                dist[nxt], prev[nxt] = k, (i, j, par)
+                best.setdefault((a, b), k)
+                q.append(nxt)
+    return best, (dist, prev)
+
+
+def tide_path(d, goal):
+    best, (dist, prev) = tide_bfs(d)
+    ends = [s for s in dist if s[:2] == goal]
+    if not ends:
+        return []
+    cur = min(ends, key=lambda s: dist[s])
+    path = []
+    while cur is not None:
+        path.append(cur); cur = prev[cur]
+    return path[::-1]
 
 
 def make_case(seed: int = 7) -> Case:
@@ -123,30 +187,49 @@ def make_case(seed: int = 7) -> Case:
     l4 = case.level(4, "Gem radar", "Distance is Manhattan distance |Δrow| + |Δcol|.",
                     story_beat="The compass only senses gems within a few squares. Past-you was standing on a fortune.",
                     breadcrumb="From the ridge you see it plainly now: smoke rising from the castle. Someone is home.")
-    def near(c, k=6):
+    def near_sum(c, k=8):
         ei, ej = walk(c.data)[-1]
-        return sum(abs(i - ei) + abs(j - ej) <= k for i, j in c["gems"])
-    l4.q("L4Q1", "How many gems are within distance 6 of where the log ends?", near,
-         explanation=lambda c: f"From the Level 2 end square {label(walk(c.data)[-1])}, test |Δrow|+|Δcol| ≤ 6 for every 💎.",
-         solution_formula='SUM((Map="💎")*((ABS(ROW(Map)-ROW(EndCell))+ABS(COLUMN(Map)-COLUMN(EndCell)))<=6))')
-    l4.q("L4Q2", "Which gem square is closest to ▶? (ties: lowest row, then lowest column)",
-         lambda c: label(min(c["gems"], key=lambda g: (abs(g[0] - c["start"][0]) + abs(g[1] - c["start"][1]), g))),
-         answer_type="text",
-         explanation="Score each 💎 as distance×10000 + row×100 + column, so the tie-breaks are built in, and take the minimum.")
+        return sum((i + 1) * 100 + (j + 1) for i, j in c["gems"] if abs(i - ei) + abs(j - ej) <= k)
+    l4.q("L4Q1", "Gem checksum: add up row×100 + column (ruler numbers, so A = 1) for every gem within distance 8 of "
+                 "where the log ends.", near_sum,
+         example="a gem on square C7 would add 7×100 + 3 = 703.",
+         explanation=lambda c: f"From the Level 2 end square {label(walk(c.data)[-1])}, keep the 💎 with "
+                               "|Δrow|+|Δcol| ≤ 8 and add their row×100+column codes.",
+         solution_formula='SUM((Map="💎")*((ABS(ROW(Map)-ROW(EndCell))+ABS(COLUMN(Map)-COLUMN(EndCell)))<=8)*'
+                          '((ROW(Map)-ROW(Map)+ROW(Map)-ROW(INDEX(Map,1,1))+1)*100+COLUMN(Map)-COLUMN(INDEX(Map,1,1))+1))',
+         misreadings={"distance < 8 instead of ≤ 8": lambda c: near_sum(c, 7),
+                      "Chebyshev (king-move) distance": lambda c: sum(
+                          (i + 1) * 100 + (j + 1) for i, j in c["gems"]
+                          if max(abs(i - walk(c.data)[-1][0]), abs(j - walk(c.data)[-1][1])) <= 8)})
+    total_dist = lambda c: sum(abs(i - c["start"][0]) + abs(j - c["start"][1]) for i, j in c["gems"])
+    l4.q("L4Q2", "Add up the distances from ▶ to every gem on the island.", total_dist,
+         example="a gem 3 rows up and 4 columns left of ▶ is at distance 7.",
+         explanation="One array formula: SUM over the 💎 cells of ABS(Δrow)+ABS(Δcol) from ▶.",
+         misreadings={"straight-line (Euclidean) distance, rounded": lambda c: round(sum(
+             ((i - c["start"][0]) ** 2 + (j - c["start"][1]) ** 2) ** 0.5 for i, j in c["gems"]))})
 
-    l5 = case.level(5, "Path to the castle", "Find the fewest steps from ▶ to 🏰. You can step N/S/E/W. "
-                    "Mountains (M) and deep water (D) are impassable.",
-                    story_beat="Night is coming. You need the shortest walk to that fire, not the scenic route.")
-    def shortest(c):
-        dist = gen.bfs(c["grid"], c["start"], lambda v: v not in ("M", "D"))
-        return dist.get(c["castle"], -1)
-    l5.q("L5Q1", "What is the fewest number of steps from ▶ to 🏰? (answer -1 if unreachable)", shortest,
-         explanation=("Breadth-first search: round k marks every passable square next to a square reached in "
-                      "round k−1. The answer is the round in which 🏰 is first reached. In Excel, a REDUCE "
-                      "over k = 1…n grows a 0/1 'reached' grid with shifted copies (DROP/VSTACK/HSTACK). "
-                      "One shortest path is drawn on the Route sheet."))
+    l5 = case.level(5, "Low tide", "Find walking times with the tide rule. You step N/S/E/W or wait where you are; "
+                    "every step or wait takes 1 step of time. Mountains (M) and deep water (D) are never allowed. "
+                    "The tide runs in a 4-step cycle: right after steps 2, 3, 6, 7, 10, 11, … (step number MOD 4 = 2 or 3) "
+                    "it is HIGH TIDE and you must not be standing on shallow water (W). After every other step it is "
+                    "low tide and W is fine.",
+                    story_beat="The tide rolls in and out with every step you take. Shallow water is a road one moment "
+                               "and a trap the next.")
+    tide = lambda c: tide_bfs(c.data)[0]
+    l5.q("L5Q1", "Add up the fewest steps from ▶ to every gem under the tide rule. Count any unreachable gem as 0.",
+         lambda c: sum(tide(c).get(g, 0) for g in c["gems"]),
+         example=f"under the tide rule the castle is {tide_bfs(d)[0].get(d['castle'], 'unreachable')} steps from ▶ "
+                 f"(without the tide it would be {gen.bfs(d['grid'], d['start'], lambda v: v not in ('M', 'D')).get(d['castle'])}).",
+         explanation=("Breadth-first search over (square, tide phase) states: the same square at different points in the "
+                      "4-step tide cycle are different states, and waiting is a move (sometimes the fastest way across "
+                      "a channel is to wait for low tide). A plain BFS LAMBDA gives the wrong numbers because it "
+                      "ignores time. In Excel, keep one 0/1 'reached' grid per tide phase and REDUCE over k = 1…n, "
+                      "growing phase k MOD 4 from phase (k−1) MOD 4 and masking W at high tide."),
+         misreadings={"tide ignored (plain BFS)": lambda c: sum(tide_bfs(c.data, use_tide=False)[0].get(g, 0) for g in c["gems"]),
+                      "tide phase shifted (high after steps 0,1 MOD 4)": lambda c: sum(tide_bfs(c.data, high=(0, 1))[0].get(g, 0) for g in c["gems"]),
+                      "no waiting allowed": lambda c: sum(tide_bfs(c.data, wait=False)[0].get(g, 0) for g in c["gems"])})
 
-    b = case.level(99, "Cartographer", "One for the map nerds: a column-by-column count.", bonus=True, points=50)
+    b = case.level(99, "Cartographer", "One for the map nerds: a column-by-column count.", bonus=True, points=40)
     b.q("B1", "Which column letter contains the most forest (F) squares? (ties: leftmost)",
         lambda c: sheets.col(1 + max(range(COLS), key=lambda j: (sum(c['grid'][i][j] == 'F' for i in range(ROWS)), -j))),
         answer_type="text", explanation="Count F in each column (BYCOL + COUNTIF) and take the first maximum.",
@@ -158,8 +241,8 @@ def make_case(seed: int = 7) -> Case:
             "L1: COUNTIF / INDEX on the named Map range. Warms up the coordinate system.",
             "L2: turn the log into one position per move (REDUCE or a running helper column), clamped to the map.",
             "L3: expand moves into single steps and price each square entered: the first time per-step detail matters.",
-            "L4: distance over a 2D array (ROW/COLUMN arithmetic on the whole map), with tie-breaks.",
-            "L5: breadth-first search, the first level where a loop-until-done LAMBDA is needed.",
+            "L4: distance over a 2D array (ROW/COLUMN arithmetic on the whole map), reported as a checksum.",
+            "L5: breadth-first search over (square, tide) states. Time is part of the state, which breaks a stock BFS LAMBDA.",
         ],
         "Why it's designed this way": [
             "The map holds terrain *codes* coloured by conditional formatting, not paint, so it is both a picture and "
@@ -173,8 +256,10 @@ def make_case(seed: int = 7) -> Case:
         "Traps & alternative routes": [
             "Clamping only at the end of the whole log (instead of per move) gives a wrong L2.",
             "Counting a blocked step as free gives a wrong L3; the rules say it still costs energy.",
-            "L5 can be done by hand on a 30×30 map, but it is slow. Players with a BFS LAMBDA ready finish in seconds; "
-            "the sequel (Hollow Mountain) is designed to break exactly that LAMBDA.",
+            "Panel review (v1.0 rubric) found the original L5 was a stock BFS (finished in seconds with a library LAMBDA) "
+            "and that L4 answers were guessable or could be read off the map. Fixes: the tide rule (time-dependent "
+            "search, waiting allowed), and checksums/aggregates over all gems for L4 and L5. The generator only "
+            "accepts islands where ignoring the tide, shifting its phase or forbidding waits all change the answer.",
         ],
         "Fair difficulty": [
             "Everything needed is on screen: terrain codes, costs, edge behaviour and the coordinate system are "
@@ -222,7 +307,7 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
                               "the red ✖ (L2, L3, L4). Right map: one shortest path from ▶ to the castle (L5). "
                               "The table gives each move's end square and energy, so a player can find where "
                               "their own replay went wrong.", gridlines=False)
-        ws.cell(1, 2, "Worked solution – left: the captain's log route (L2/L3). Right: a shortest path to the castle (L5).") \
+        ws.cell(1, 2, "Worked solution – left: the captain's log route (L2/L3). Right: low-tide distances (L5).") \
             .font = Font(bold=True, size=13)
         static = {code: t for code, t in COLOURS.items()}
         icons = {START: START, GEM: GEM, CASTLE: CASTLE}
@@ -236,13 +321,17 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
         end = steps[-1]
         left_map.paint(*d["start"], "start", START)
         left_map.paint(*end, "danger", "✖", "FFFFFF", bold=True)
-        bfs = gen.bfs_path(d["grid"], d["start"], d["castle"], lambda v: v not in ("M", "D"))
-        for i, j in bfs[1:-1]:
+        tp = tide_path(d, d["castle"])
+        for i, j, par in tp[1:-1]:
             right_map.paint(i, j, "B4A7D6", "•", "000000", bold=True)
+        best = tide_bfs(d)[0]
+        for g in d["gems"]:
+            right_map.paint(*g, "FFC000", best.get(g, "–"), "000000", bold=True, size=8)
         right_map.paint(*d["start"], "start", START)
         right_map.paint(*d["castle"], "goal", CASTLE)
+        bfs = tp
         ws.cell(2, 2, f"Route ends at {label(end)}").font = Font(bold=True, color="C00000")
-        ws.cell(2, COLS + 5, f"Shortest path: {len(bfs) - 1} steps").font = Font(bold=True, color="7030A0")
+        ws.cell(2, COLS + 5, f"Low-tide path to the castle: {len(bfs) - 1} steps. Gold numbers = tide steps to each gem (L5).").font = Font(bold=True, color="7030A0")
         # move-by-move working
         rows, (i, j), total = [], d["start"], 0
         for k, (dirn, n) in enumerate(d["moves"], start=1):
