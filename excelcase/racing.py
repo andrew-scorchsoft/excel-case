@@ -17,6 +17,15 @@ from typing import Callable, Sequence
 POINTS = [10, 8, 6, 5, 4, 3, 2, 1]
 
 
+def stats_from_build(engine: int, tyres: int, body: int) -> tuple[int, int, int]:
+    """Kart build → (top speed, acceleration, grip). Floors create plateaus: some build points buy nothing."""
+    return 2 + (2 * engine) // 3, 1 + body // 4, 1 + tyres // 2
+
+
+def legal_builds(total: int = 10, lo: int = 1, hi: int = 8) -> list[tuple[int, int, int]]:
+    return [(e, t, total - e - t) for e in range(lo, hi + 1) for t in range(lo, hi + 1) if lo <= total - e - t <= hi]
+
+
 @dataclass(frozen=True)
 class Racer:
     initial: str
@@ -26,6 +35,11 @@ class Racer:
     acc: int
     grip: int
     ability: str = ""          # BigWheels | Skater | Slipstreamer | Rocket | Hopper | ""
+    build: tuple[int, int, int] | None = None     # (engine, tyres, body) when stats come from a build
+
+    @classmethod
+    def from_build(cls, initial, name, icon, build, ability=""):
+        return cls(initial, name, icon, *stats_from_build(*build), ability, tuple(build))
 
     def describe(self) -> str:
         return {"BigWheels": "Big Wheels: sand only slows them to 3 (not 2).",
@@ -146,12 +160,14 @@ class RaceResult:
 
 def race(track: Track, racers: Sequence[Racer], grid: Sequence[str], laps: int = 3, max_ticks: int = 600,
          slipstream: bool = True, synchronous: bool = True, ice_rule: bool = True, jumps: bool = True,
-         rocket: bool = True, shortcuts: bool = True, corners_mine: bool = True) -> RaceResult:
+         rocket: bool = True, shortcuts: bool = True, corners_mine: bool = True,
+         route_as: dict[str, "Racer"] | None = None) -> RaceResult:
     """Simulate. Keyword switches model player mistakes for the wrong-answer map:
     corners_mine=False uses MAIN-loop corners even on shortcuts (a classic misreading)."""
     by = {r.initial: r for r in racers}
     slot = {ini: k for k, ini in enumerate(grid)}
-    routes = {ini: track.route(by[ini], use_shortcuts=shortcuts) for ini in grid}
+    # route_as lets a mistake be modelled: routes chosen with OLD stats while racing with new ones
+    routes = {ini: track.route((route_as or {}).get(ini, by[ini]), use_shortcuts=shortcuts) for ini in grid}
     if not corners_mine:
         main_corner = {str(k) for k in track.main_corners()}
         for rt in routes.values():

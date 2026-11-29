@@ -18,21 +18,45 @@ from openpyxl.chart import LineChart, Reference
 from openpyxl.styles import Alignment, Font
 
 from excelcase import Case, CaseBuilder, GridCanvas, Legend, generators as gen, sheets
-from excelcase.racing import POINTS, Racer, Shortcut, Track, championship, race
+from excelcase.racing import POINTS, Racer, Shortcut, Track, championship, legal_builds, race, stats_from_build
 from excelcase.styles import fill
 
 LAPS = 3
-RACERS = [
-    Racer("T", "Tank", "🐢", 4, 1, 3, "BigWheels"),
-    Racer("B", "Blaze", "🦊", 6, 2, 1),
-    Racer("P", "Pip", "🐧", 5, 2, 2, "Skater"),
-    Racer("Z", "Zip", "🐇", 7, 1, 1),
-    Racer("I", "Inka", "🐙", 5, 1, 4, "Slipstreamer"),
-    Racer("R", "Rex", "🦖", 6, 1, 3, "Rocket"),
-    Racer("K", "Kip", "🦘", 5, 2, 2, "Hopper"),
-    Racer("M", "Moss", "🐻", 6, 1, 3),
-]
-BY = {r.initial: r for r in RACERS}
+# Racer identities are fixed; their STATS come from a seeded kart build (Engine, Tyres, Body; sum 10, each 1–8)
+# through the stated formulas in excelcase.racing.stats_from_build.
+SPECS = [("T", "Tank", "🐢", "BigWheels"), ("B", "Blaze", "🦊", ""), ("P", "Pip", "🐧", "Skater"),
+         ("Z", "Zip", "🐇", ""), ("I", "Inka", "🐙", "Slipstreamer"), ("R", "Rex", "🦖", "Rocket"),
+         ("K", "Kip", "🦘", "Hopper"), ("M", "Moss", "🐻", "")]
+LEGAL = legal_builds()
+COMMISSIONED = "Z"                    # Part B: the commissioner may rebuild this racer
+RACERS: list[Racer] = []
+BY: dict[str, Racer] = {}
+
+
+# Identity templates (each racer's 'style'); the generator nudges them a little per seed so every season differs
+TEMPLATES = [(3, 4, 3), (6, 1, 3), (5, 2, 3), (8, 1, 1), (5, 4, 1), (6, 3, 1), (5, 2, 3), (6, 3, 1)]
+
+
+def tweak(build, r, moves=2):
+    """Move up to `moves` single build points between attributes (staying legal)."""
+    b = list(build)
+    for _ in range(moves):
+        if r.random() < 0.5:
+            i, j = r.sample(range(3), 2)
+            if b[i] > 1 and b[j] < 8:
+                b[i] -= 1; b[j] += 1
+    return tuple(b)
+
+
+def set_roster(builds):
+    """(Re)build the global roster from builds. Every helper reads RACERS/BY at call time."""
+    global RACERS, BY
+    RACERS = [Racer.from_build(ini, name, icon, b, ab) for (ini, name, icon, ab), b in zip(SPECS, builds)]
+    BY = {r.initial: r for r in RACERS}
+    return RACERS
+
+
+set_roster(TEMPLATES)
 BIG_WHEELS = lambda r: r.ability == "BigWheels"
 # Later tracks have more routes: Dune 1 shortcut, Glacier 2, Volcano 3 + the lava jump.
 TRACKS = [
@@ -82,8 +106,9 @@ def run_all(grids, **kw):
 
 def generate(seed: int) -> dict:
     """Pick start grids so the season is interesting and every rule is actually tested."""
-    for attempt in range(2000):
+    for attempt in range(4000):
         r = gen.rng(seed * 10_000 + attempt)
+        set_roster([tweak(t, r) for t in TEMPLATES])
         grids = [r.sample([x.initial for x in RACERS], len(RACERS)) for _ in TRACKS]
         res = run_all(grids)
         winners = {x.order[0] for x in res}
@@ -106,8 +131,47 @@ def generate(seed: int) -> dict:
             if not ok:
                 break
         if ok:
-            return dict(grids=grids, results=res, champ=champ)
+            # Part B must be interesting: re-tuning really can balance the season, the best build isn't the
+            # current one, and forgetting to recompute routes after a re-tune changes the result
+            table = commissioner_table(grids)
+            current = BY[COMMISSIONED].build
+            if min(table.values()) >= table[current] or len(set(table.values())) < 4:
+                continue
+            if sum(commissioner_table(grids, recompute_routes=False).values()) == sum(table.values()):
+                continue
+            return dict(grids=grids, results=res, champ=champ, table=table,
+                        builds={x.initial: x.build for x in RACERS})
     raise RuntimeError("no interesting season for this seed")
+
+
+def season_with(build, grids, recompute_routes=True):
+    """Championship if the commissioned racer had this build (everyone else unchanged)."""
+    racers = [Racer.from_build(x.initial, x.name, x.icon, build, x.ability) if x.initial == COMMISSIONED else x
+              for x in RACERS]
+    route_as = None if recompute_routes else {COMMISSIONED: BY[COMMISSIONED]}
+    res = [race(t, racers, g, LAPS, route_as=route_as) for t, g in zip(TRACKS, grids)]
+    return championship(res)
+
+
+def spread(champ):
+    return champ[0][1] - champ[-1][1]
+
+
+def commissioner_table(grids, **kw):
+    """{build: spread} for all legal builds of the commissioned racer (dedupes identical stat lines)."""
+    cache, out = {}, {}
+    for b in LEGAL:
+        st = stats_from_build(*b)
+        if st not in cache:
+            cache[st] = spread(season_with(b, grids, **kw))
+        out[b] = cache[st]
+    return out
+
+
+def best_build(table):
+    code = lambda b: b[0] * 100 + b[1] * 10 + b[2]
+    b = min(table, key=lambda bb: (table[bb], code(bb)))
+    return b, table[b], 1000 * table[b] + code(b)
 
 
 def time_trial(track):
@@ -133,7 +197,7 @@ def make_case(seed: int = 5) -> Case:
     grids, res, champ = d["grids"], d["results"], d["champ"]
     dune, glacier, volcano = TRACKS
     case = Case(
-        title="Grid Prix", seed=seed,
+        title="Grid Prix", seed=seed, time_limit_minutes=60,
         tagline="Three tracks. Eight racers. One championship. Predict it before the lights go green.",
         hook="The bookies have closed. The only way to know who wins the Grid Prix is to run the whole "
              "championship in your head (or in your spreadsheet) tick by tick.",
@@ -145,11 +209,16 @@ def make_case(seed: int = 5) -> Case:
                "the trophy. The Tracks sheet shows every track cell by cell, with signposts at the shortcuts. The "
                "Track data sheet lists every cell (number, row, column, surface), the Shortcuts sheet says who takes "
                "each shortcut, the Racers sheet has everyone's stats and tricks, and the Grids sheet has the starting orders."),
-        mission=["Read the tracks: find the corners, the special surfaces and each racer's route (who takes which shortcut).",
+        mission=["Work out every racer's stats from their kart build, then read the tracks: the corners, the special "
+                 "surfaces and each racer's route (who takes which shortcut).",
                  "Time each racer alone (a time trial) to learn how fast they are on each track.",
                  "Predict the full finishing order of all three races, with every racer on track together.",
-                 "Add up the championship points and predict the final standings."],
+                 "Add up the championship points and predict the final standings.",
+                 "PART B, the Commissioner's Cup: re-tune one racer's kart to make the season as balanced as possible."],
         rules=[
+            "Kart builds: every racer's kart has 10 build points split into Engine, Tyres and Body (each 1–8; Racers "
+            "sheet). Stats come from the build: top speed = 2 + INT(2 × Engine / 3); acceleration = 1 + INT(Body / 4); "
+            "grip = 1 + INT(Tyres / 2). (INT rounds down, so some extra points buy nothing.)",
             "Time moves in ticks. Each racer has a distance d (cells travelled along their own route) and a speed v. In "
             "every tick, ALL racers decide their new speed from the situation at the START of the tick, then all move at once.",
             "Routes: the main loop runs through cells 0, 1, 2, … in order (cell 0 = start/finish). A shortcut leaves the "
@@ -183,7 +252,7 @@ def make_case(seed: int = 5) -> Case:
     case.ctx.data.update(d)
     order_fmt = "8 initials, e.g. KTRBZIPM"
 
-    l1 = case.level(1, "Track walk", "Find the corners, the special surfaces and every racer's route.", points=70,
+    l1 = case.level(1, "Track walk", "Work out the stats, then find the corners, special surfaces and every racer's route.", points=80,
                     story_beat="Every good predictor walks the tracks first. Where are the corners? Where is the sand? "
                                "And who is allowed through which shortcut?",
                     breadcrumb="Corners cap speed by grip, sand caps everyone. Time to see what that means for each racer.")
@@ -193,6 +262,14 @@ def make_case(seed: int = 5) -> Case:
          explanation="Walk the main loop in cell order. A corner is a cell where the step in and the step out point "
                      "different ways: with Row/Col from Track data, corner ⇔ (Δrow, Δcol) in ≠ (Δrow, Δcol) out.",
          misreadings={"counting from cell 1": lambda c: cs(dune) + len(dune.main_corners())})
+    statcode = lambda: sum((k + 1) * (x.top * 100 + x.acc * 10 + x.grip) for k, x in enumerate(RACERS))
+    l1.q("L1Q3", "Stats checksum: for each racer compute top × 100 + acceleration × 10 + grip from their build, multiply "
+                 "by their roster number (1–8) and add up.", lambda c: statcode(),
+         example=f"{RACERS[0].name}'s build {'-'.join(map(str, RACERS[0].build))} gives top {RACERS[0].top}, acceleration "
+                 f"{RACERS[0].acc}, grip {RACERS[0].grip} → {RACERS[0].top * 100 + RACERS[0].acc * 10 + RACERS[0].grip}.",
+         explanation="Apply the three build formulas row by row (INT rounds down).",
+         misreadings={"ROUND instead of INT": lambda c: sum((k + 1) * ((2 + round(2 * x.build[0] / 3)) * 100 +
+                      (1 + round(x.build[2] / 4)) * 10 + (1 + round(x.build[1] / 2))) for k, x in enumerate(RACERS))})
     lap_sum = lambda t: sum((k + 1) * len(t.route(x)) for k, x in enumerate(RACERS))
     l1.q("L1Q2", "Glacier Ring: work out each racer's lap length (cells on their own route). Add up roster number "
                  "(1–8, Racers sheet) × lap length.", lambda c: lap_sum(glacier),
@@ -206,7 +283,7 @@ def make_case(seed: int = 5) -> Case:
                           for k, x in enumerate(RACERS))})
 
     l2 = case.level(2, "Time trials", "Each racer drives 3 laps alone (no one else on track, so no slipstream), "
-                    "starting from d = 0, v = 0.", points=140,
+                    "starting from d = 0, v = 0.", points=110,
                     story_beat="Alone on the track, a racer's true pace shows. Who is quick on sand? Who loves corners?",
                     breadcrumb="Time trials are tidy. Races are not: put eight karts together and they start drafting.")
     tt_d, tt_v = time_trial(dune), time_trial(volcano)
@@ -235,19 +312,20 @@ def make_case(seed: int = 5) -> Case:
                 misreadings={name: (lambda kw: lambda c: "".join(race(track, RACERS, grids[k], LAPS, **kw).order))(kw)
                              for name, kw in MISTAKES[track.name].items()})
 
-    l3 = case.level(3, "Race 1: Dune Loop", f"Grid: {'-'.join(grids[0])} (slot 1 first).", points=190,
+    l3 = case.level(3, "Race 1: Dune Loop", f"Grid: {'-'.join(grids[0])} (slot 1 first).", points=140,
                     story_beat="Lights out on the dunes. Sand everywhere and eight karts nose to tail.",
                     breadcrumb="The Glacier Ring is next. On ice, nobody can brake.")
     race_q(l3, 0, dune)
-    l4 = case.level(4, "Race 2: Glacier Ring", f"Grid: {'-'.join(grids[1])}.", points=240,
+    l4 = case.level(4, "Race 2: Glacier Ring", f"Grid: {'-'.join(grids[1])}.", points=170,
                     story_beat="On ice you keep whatever speed you came in with, even into a corner. Pip the "
                                "penguin is the only one who can still speed up.",
                     breadcrumb="One race left. Kip has been practising jumps over the lava all week.")
     race_q(l4, 1, glacier)
     l5 = case.level(5, "Race 3 & the title", f"Volcano Leap grid: {'-'.join(grids[2])}. Then add up the points from "
-                    "all three races.", points=360,
-                    story_beat="Boost pads, a lava lake, one kangaroo with no fear, and the trophy on the line.")
-    race_q(l5, 2, volcano, points=200)
+                    "all three races.", points=250,
+                    story_beat="Boost pads, a lava lake, one kangaroo with no fear, and the trophy on the line.",
+                    breadcrumb="The trophy is lifted. Then the league calls: 'next season must be closer. Can you fix it?'")
+    race_q(l5, 2, volcano, points=140)
 
     standings = "".join(ini for ini, _ in champ)
     l6 = l5
@@ -255,12 +333,38 @@ def make_case(seed: int = 5) -> Case:
          answer_type="text", answer_format=order_fmt, answer_space=40320,
          explanation=lambda c: "Points: " + ", ".join(f"{BY[i].name} {p}" for i, p in champ) + ". Ties: more wins, then "
                                "better Volcano Leap finish.",
-         points=110, misreadings={"ties broken by grid slot instead of wins": lambda c: "".join(
+         points=70, misreadings={"ties broken by grid slot instead of wins": lambda c: "".join(
              ini for ini, _ in sorted(champ, key=lambda ip: (-ip[1], grids[2].index(ip[0]))))})
     l6.q("L5Q3", "Points checksum: Σ (finishing position in the standings × points).",
          lambda c: sum((k + 1) * p for k, (_, p) in enumerate(champ)),
          example="if the standings were A 25, B 20, …, the checksum would start 1×25 + 2×20 + …",
-         explanation="SUMPRODUCT(SEQUENCE(8), sorted points).", points=50)
+         explanation="SUMPRODUCT(SEQUENCE(8), sorted points).", points=40)
+
+    # ---------------- PART B: the Commissioner's Cup ----------------
+    table, zb = d["table"], BY[COMMISSIONED]
+    bb, bspread, bcode = best_build(table)
+    l6 = case.level(6, "Part B: the Commissioner's Cup",
+                    f"The league wants a closer season. As commissioner you may rebuild {zb.name}'s kart: any legal build "
+                    "(Engine + Tyres + Body = 10, each 1–8: 36 builds), same grids, everyone else unchanged. A build's "
+                    "SPREAD = the champion's points − last place's points over the three races.", points=250,
+                    story_beat=f"Fans are bored of runaway champions. {zb.name} {zb.icon} volunteers to be re-tuned. "
+                               "Careful: stats decide who may take which shortcut, so a new build can change a route.",
+                    breadcrumb="")
+    l6.q("L6Q1", f"Add up the spread over all 36 legal builds for {zb.name}.", lambda c: sum(table.values()),
+         example=f"{zb.name}'s current build {'-'.join(map(str, zb.build))} gives a spread of {table[zb.build]}; build "
+                 f"{'-'.join(map(str, LEGAL[0]))} gives {table[LEGAL[0]]}.",
+         explanation=lambda c: (f"Make the Part A simulator depend on {zb.name}'s stats, then sweep the builds (an Excel "
+                                "Data Table works well). Insight: the 36 builds give only "
+                                f"{len({stats_from_build(*b) for b in LEGAL})} distinct stat lines (INT plateaus), so "
+                                "only that many seasons need simulating. Re-derive the shortcut routes for every build."),
+         misreadings={"routes not recomputed after the re-tune": lambda c: sum(
+             commissioner_table(grids, recompute_routes=False).values())})
+    l6.q("L6Q2", "Best build: report 1000 × (smallest spread) + (Engine × 100 + Tyres × 10 + Body) of the build that "
+                 "achieves it (ties: the smallest Engine×100+Tyres×10+Body).", lambda c: bcode,
+         example="a spread of 7 with build 4-3-3 would be reported as 7433.",
+         explanation=lambda c: f"The best build is {'-'.join(map(str, bb))} with spread {bspread}.",
+         misreadings={"largest spread instead of smallest": lambda c: (lambda b: 1000 * table[b] + b[0] * 100 + b[1] * 10 + b[2])(
+             max(table, key=lambda x: (table[x], -(x[0] * 100 + x[1] * 10 + x[2]))))})
 
     b = case.level(99, "Lap one", "Who got round first?", bonus=True, points=60)
     lap2 = lambda rr: sum((k + 1) * next(t for t, snap in enumerate(rr.history, start=1)
@@ -276,6 +380,10 @@ def make_case(seed: int = 5) -> Case:
                      "Slipstream": "driving close behind someone: +1 top speed for that tick.",
                      "Finishing order": "the 8 initials in finishing order, e.g. KTRBZIPM."}
     case.codex = ("L5Q2", "A", 6, 6)
+    case.icon, case.accent = "🏁", "C00000"
+    case.finale = 'All answers in. The chequered flag waves over a perfectly balanced season.'
+    for _lv in case.levels:
+        _lv.skills = {1: ['geometry', 'build formulas'], 2: ['one-racer sim'], 3: ['full sim'], 4: ['full sim', 'ice'], 5: ['full sim', 'standings'], 6: ['optimisation', 'Data Tables'], 99: ['replay analysis']}.get(_lv.number, [])
     case.design_notes = {
         "Concept": ("A kart-racing championship in a spreadsheet: three visually distinct tracks, eight characters "
                     "with stats and one trick each, and races you must predict exactly. Genre-inspired, with "
@@ -467,18 +575,52 @@ def build(seed: int = 5, outdir: str | Path = "out/grid_prix"):
                 f"Volcano Leap lava jump: ramp = cell {r_}, landing = cell {l_} (Hoppers at speed 4+ only).").font = Font(italic=True)
 
     rs = b.data_sheet("Racers", gridlines=False, tab_colour="7030A0")
-    rs.cell(1, 2, "THE RACERS").font = Font(bold=True, size=14)
-    sheets.set_widths(rs, {1: 2, 2: 5, 3: 15, 4: 8, 5: 7, 6: 7, 7: 7, 8: 58})
-    for k, h in enumerate(["#", "Racer", "Initial", "Top", "Accel", "Grip", "Trick"]):
+    rs.cell(1, 2, "THE RACERS – kart builds (Engine + Tyres + Body = 10). Stats come from the build formulas on the Case sheet.") \
+        .font = Font(bold=True, size=13)
+    sheets.set_widths(rs, {1: 2, 2: 5, 3: 15, 4: 8, 5: 8, 6: 8, 7: 8, 8: 58})
+    for k, h in enumerate(["#", "Racer", "Initial", "Engine", "Tyres", "Body", "Trick"]):
         c = rs.cell(3, 2 + k, h); c.font = Font(bold=True, color="FFFFFF"); c.fill = fill("305496")
     for k, r in enumerate(RACERS, start=1):
         row_ = 3 + k
         rs.row_dimensions[row_].height = 30
         rs.cell(row_, 2, k)
         rs.cell(row_, 3, f"{r.icon} {r.name}").font = Font(size=14, bold=True)
-        for j, v in enumerate([r.initial, r.top, r.acc, r.grip, r.describe()]):
+        for j, v in enumerate([r.initial, *r.build, r.describe()]):
             rs.cell(row_, 4 + j, v).alignment = Alignment(vertical="center", wrap_text=True)
     sheets.add_name(b.wb, "RacerTable", rs, "$B$4:$H$11")
+
+    # ---- Part B desk: build list + live "balance landscape" heatmap that fills as players sweep
+    cm = b.data_sheet("Commissioner", gridlines=False, tab_colour="7030A0")
+    zb = BY[COMMISSIONED]
+    cm.cell(1, 2, f"COMMISSIONER'S DESK – every legal build for {zb.icon} {zb.name}. Fill the yellow Spread column; "
+                  "the landscape on the right colours itself in.").font = Font(bold=True, size=12)
+    sheets.set_widths(cm, {1: 2, 2: 8, 3: 8, 4: 8, 5: 9, 6: 3})
+    sheets.write_table(cm, 3, 2, ["Engine", "Tyres", "Body", "Spread"], [(*bb, None) for bb in LEGAL], name="Builds")
+    n = len(LEGAL)
+    for rr in range(4, 4 + n):
+        cm.cell(rr, 5).fill = fill("FFF2CC")
+    E, T, S = f"$B$4:$B${3 + n}", f"$C$4:$C${3 + n}", f"$E$4:$E${3 + n}"
+    top, left = 4, 9
+    cm.cell(top - 2, left, "Balance landscape: rows = Engine, columns = Tyres (Body = 10 − Engine − Tyres). "
+                           "Darker green = closer season.").font = Font(italic=True, size=9)
+    for k in range(1, 9):
+        h = cm.cell(top - 1, left + k, k); h.font = Font(bold=True, size=9); h.alignment = Alignment(horizontal="center")
+        v = cm.cell(top + k - 1, left, k); v.font = Font(bold=True, size=9)
+        cm.column_dimensions[sheets.col(left + k)].width = 5
+    cm.cell(top - 1, left, "E \\ T").font = Font(bold=True, size=8)
+    for e in range(1, 9):
+        cm.row_dimensions[top + e - 1].height = 26
+        for t_ in range(1, 9):
+            c = cm.cell(top + e - 1, left + t_)
+            c.alignment = Alignment(horizontal="center", vertical="center")
+            if 1 <= 10 - e - t_ <= 8:
+                c.value = (f'=IF(COUNTIFS({E},{e},{T},{t_},{S},"<>")=0,"",SUMIFS({S},{E},{e},{T},{t_}))')
+            else:
+                c.value = "·"; c.fill = fill("D9D9D9"); c.font = Font(color="A6A6A6")
+    from openpyxl.formatting.rule import ColorScaleRule
+    cm.conditional_formatting.add(f"{sheets.col(left + 1)}{top}:{sheets.col(left + 8)}{top + 7}",
+                                  ColorScaleRule(start_type="min", start_color="63BE7B", mid_type="percentile",
+                                                 mid_value=50, mid_color="FFEB84", end_type="max", end_color="F8696B"))
 
     gs = b.data_sheet("Grids", tab_colour="C00000")
     sheets.set_widths(gs, {1: 2, 2: 16})
@@ -508,6 +650,11 @@ def build(seed: int = 5, outdir: str | Path = "out/grid_prix"):
             ch.height, ch.width = 7.5, 13
             rp.add_chart(ch, f"{sheets.col(col)}{len(rows) + 5}")
             col += 11
+        for k, bb in enumerate(LEGAL):                         # the solved desk: spreads filled in
+            cm.cell(4 + k, 5, d["table"][bb])
+        best = best_build(d["table"])[0]
+        cm.cell(2, 2, f"Solution: best build {'-'.join(map(str, best))} (spread {d['table'][best]}); the landscape is "
+                      "now complete.").font = Font(bold=True, color="C00000")
         st = b.solution_sheet("Standings", "Points per race and the championship table with tie-breaks applied.")
         sheets.set_widths(st, {2: 14})
         pts = {ini: [POINTS[rr.order.index(ini)] for rr in d["results"]] for ini in BY}

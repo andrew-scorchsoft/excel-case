@@ -43,6 +43,9 @@ _HOW_COL = 12                     # solution file only: 'how it's solved' notes
 
 class CaseBuilder:
     def __init__(self, case: Case, theme: Theme = DEFAULT_THEME, case_sheet_name: str = "Case"):
+        if case.accent and theme is DEFAULT_THEME:          # each case can carry its own colour identity
+            from dataclasses import replace as _replace
+            theme = _replace(theme, accent=case.accent.lstrip("#"), header_fill=case.accent.lstrip("#"))
         self.case, self.theme = case, theme
         self.wb = Workbook()
         self.case_ws: Worksheet = self.wb.active
@@ -94,7 +97,7 @@ class CaseBuilder:
         set_widths(ws, {1: 2, 2: 7, 3: 14, 4: 14, 5: 14, 6: 14, 7: 14, 8: 14, 9: 14,
                         _ANS_COL: 22, _PTS_COL: 9})
         last = _PTS_COL
-        apply(ws.cell(2, 2, case.title), **t.title())
+        apply(ws.cell(2, 2, f"{case.icon}  {case.title}" if case.icon else case.title), **t.title())
         ws.row_dimensions[2].height = 34
         r = 3
         if case.tagline:
@@ -168,7 +171,12 @@ class CaseBuilder:
             label = "Bonus" if lv.bonus else f"Level {lv.number}"
             par = lv.par_minutes if lv.par_minutes is not None else (
                 case.time_limit_minutes * pts / max(1, sum(q.points for q in case.questions if not self._is_bonus(q))))
-            banner(ws, r, f"{label} – {lv.title}   ({pts} pts · par {max(1, round(par))} min)", 2, last, t); r += 1
+            ladder_pts = sorted(sum(q.points for q in l2.questions) for l2 in case.levels if not l2.bonus)
+            stars = 5 if lv.bonus else 1 + min(4, int(4 * ladder_pts.index(pts) / max(1, len(ladder_pts) - 1) + 0.5)) \
+                if pts in ladder_pts else 3
+            chips = ("  ·  " + " · ".join(lv.skills)) if lv.skills else ""
+            banner(ws, r, f"{label} – {lv.title}   ({pts} pts · par {max(1, round(par))} min · "
+                          f"{'★' * stars}{'☆' * (5 - stars)}){chips}", 2, last, t); r += 1
             if lv.story_beat:
                 r = write_paragraph(ws, r, 2, lv.story_beat.strip(), last - 1,
                                     style=dict(font=Font(name=t.font, italic=True, color="595959"),
@@ -243,7 +251,8 @@ class CaseBuilder:
         n = len(cells)
         cnt = "+".join(f'({c}<>"")' for c in cells)
         ws.merge_cells(start_row=self._progress_row, start_column=2, end_row=self._progress_row, end_column=_HOW_COL - 1)
-        c = ws.cell(self._progress_row, 2, f'="Progress  "&REPT("■",{cnt})&REPT("□",{n}-({cnt}))&"  "&({cnt})&" / {n} answered"')
+        finale = (self.case.finale or "All answers in. Check your plausibility lights, then submit!").replace('"', '""')
+        c = ws.cell(self._progress_row, 2, f'=IF(({cnt})={n},"★ {finale}","Progress  "&REPT("■",{cnt})&REPT("□",{n}-({cnt}))&"  "&({cnt})&" / {n} answered")')
         c.font = Font(name=t.font, size=11, bold=True, color=t.accent)
 
     def _add_back_links(self) -> None:

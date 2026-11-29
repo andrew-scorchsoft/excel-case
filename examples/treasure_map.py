@@ -245,6 +245,10 @@ def make_case(seed: int = 7) -> Case:
                      "Checksum": "one number that sums up many (e.g. add up row×100 + column), so it can't be guessed.",
                      "MOD 4": "the remainder after dividing by 4 (used for the tide cycle)."}
     case.codex = ("L5Q1", "L", 1, 6)
+    case.icon, case.accent = "🧭", "0E6E6E"
+    case.finale = 'All answers in. The castle door creaks open, and the fire is still warm.'
+    for _lv in case.levels:
+        _lv.skills = {1: ['lookup'], 2: ['simulation'], 3: ['simulation', 'pricing'], 4: ['2D arrays', 'checksums'], 5: ['search over time'], 99: ['counting']}.get(_lv.number, [])
     case.design_notes = {
         "Concept": ("A first, friendly visual case: a treasure island drawn in cells. Each level adds one idea "
                     "(lookup → simulation → weighted sum → distance → search) on the same map, so the formulas build up."),

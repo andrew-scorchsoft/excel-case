@@ -198,6 +198,10 @@ def make_case(seed: int = 11, **kw) -> Case:
                      "Cosine similarity": "dot product ÷ (length of a × length of b): 1 = same direction, 0 = unrelated.",
                      "Shelf (centroid)": "the 'average' artifact of a group; MUSE files every artifact under one shelf."}
     case.codex = ("L6Q1", "A", 2, 6)
+    case.icon, case.accent = "🏛️", "5B2C87"
+    case.finale = 'All answers in. The curator stamps your audit: APPROVED. MUSE sulks.'
+    for _lv in case.levels:
+        _lv.skills = {1: ['text functions'], 2: ['LAMBDA', 'text → vectors'], 3: ['similarity'], 4: ['MMULT', 'lookup'], 5: ['filtered search'], 6: ['scale', 'BYROW'], 99: ['mode']}.get(_lv.number, [])
     case.design_notes = {
         "Concept": ("Two ideas from modern search systems in a spreadsheet: build a text embedding from "
                     "string formulas, then run an approximate nearest-neighbour (IVF) index the way a vector "

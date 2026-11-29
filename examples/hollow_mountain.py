@@ -388,6 +388,10 @@ def make_case(seed: int = 21) -> Case:
                      "Yaw / pitch": "turning the camera left-right / tilting it up-down, in degrees.",
                      "Clipping (NEAR..FAR)": "the camera only sees crystals at a depth between NEAR and FAR."}
     case.codex = ("L5Q4", "B", 4, 6)
+    case.icon, case.accent = "🏔️", "385723"
+    case.finale = "All answers in. The vault swings open on a sheet titled 'Season 2'."
+    for _lv in case.levels:
+        _lv.skills = {1: ['lookup'], 2: ['weighted search'], 3: ['two-layer graph'], 4: ['directed edges'], 5: ['3D projection', 'transposition'], 99: ['tour planning']}.get(_lv.number, [])
     case.design_notes = {
         "Concept": ("A sequel that uses the Shipwreck Cove map skills, then breaks the usual assumptions behind "
                     "grid pathfinding (flat, unweighted, 2D, local moves) and adds a 3D viewport that only shows "

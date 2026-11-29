@@ -487,3 +487,18 @@ def test_tower_examples_are_computed_not_handwritten():
     c = it.make_case(30)
     ex = next(q for q in c.questions if q.id == "L5Q1").example
     assert "(floor 4, offset 4) is lit" in ex and "(floor 4, offset 0) is dark" in ex
+
+
+def test_kart_builds_and_commissioner():
+    from excelcase.racing import legal_builds, stats_from_build, Racer
+    builds = legal_builds()
+    assert len(builds) == 36 and len({stats_from_build(*b) for b in builds}) == 21     # INT plateaus
+    assert stats_from_build(8, 1, 1) == (7, 1, 1) and stats_from_build(3, 4, 3) == (4, 1, 3)
+    import grid_prix as gp
+    d = gp.generate(5)
+    table = d["table"]
+    assert len(table) == 36 and min(table.values()) < table[gp.BY[gp.COMMISSIONED].build]
+    best, sp, code = gp.best_build(table)
+    assert code == 1000 * sp + best[0] * 100 + best[1] * 10 + best[2]
+    # forgetting to recompute routes after a re-tune must change the answer (data tests the rule)
+    assert sum(gp.commissioner_table(d["grids"], recompute_routes=False).values()) != sum(table.values())

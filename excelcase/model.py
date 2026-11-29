@@ -100,6 +100,7 @@ class Level:
     story_beat: str = ""                      # flavour: what's happening in the story as this level opens
     breadcrumb: str = ""                      # teaser shown after the level: the pull towards the next one
     par_minutes: float | None = None          # suggested pace; None = time limit × level share of points
+    skills: list[str] = field(default_factory=list)   # chips shown in the banner, e.g. ["simulation", "routing"]
 
     def q(self, *args, **kwargs) -> Question:
         """Fluent helper: level.q("L1Q1", "How many ...?", solver=...)."""
@@ -129,6 +130,9 @@ class Case:
     mission: list[str] = field(default_factory=list)   # plain-language "what you must do", no puzzles here
     epilogue: str = ""                        # teaser after the last level (sequel, twist, next case)
     cast: list[tuple[str, str, str]] = field(default_factory=list)    # (icon, name, one-line role)
+    icon: str = ""                            # title icon - each case gets its own identity
+    accent: str = ""                          # hex accent colour for banners/title (case identity)
+    finale: str = ""                          # shown in the progress meter once every answer is filled in
     glossary: dict[str, str] = field(default_factory=dict)            # term -> plain-English meaning
     # season meta-puzzle: (question id, target letter, position, word length). The case prints an offset so
     # that (answer value + offset) MOD 26 gives the target letter; letters across a season spell a word.

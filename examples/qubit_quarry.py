@@ -341,6 +341,10 @@ def make_case(seed: int = 3) -> Case:
                      "Gate": "one step of the program; it rewrites the list of amplitudes by a stated rule.",
                      "BITAND / BITXOR": "Excel functions that combine the binary digits of two numbers."}
     case.codex = ("L5Q2", "M", 3, 6)
+    case.icon, case.accent = "⛏️", "C55A11"
+    case.finale = 'All answers in. BERTHA-Q hums, lowers her drill, and strikes gems.'
+    for _lv in case.levels:
+        _lv.skills = {1: ['bit logic'], 2: ['simulator build'], 3: ['simulation'], 4: ['probability'], 5: ['insight', 'per-block reflection'], 99: ['overshoot']}.get(_lv.number, [])
     case.design_notes = {
         "Fair difficulty": [
             "Every gate is defined as index arithmetic on the Case sheet, with no physics knowledge needed and no "

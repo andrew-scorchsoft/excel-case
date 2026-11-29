@@ -293,6 +293,10 @@ def make_case(seed: int = 30) -> Case:
                      "Checksum": "add up the column numbers of the lit cells: one number per floor.",
                      "Loop (cycle)": "once a finite zone repeats a floor, it repeats the same floors forever."}
     case.codex = ("L6Q2", "D", 5, 6)
+    case.icon, case.accent = "🏗️", "A0700A"
+    case.finale = 'All answers in. The Builder pauses for the first time in a million ticks.'
+    for _lv in case.levels:
+        _lv.skills = {1: ['bit logic'], 2: ['simulation'], 3: ['rule inference'], 4: ['conservation', 'rotation'], 5: ['insight', 'bitwise'], 6: ['cycle detection'], 99: ['binary']}.get(_lv.number, [])
     case.design_notes = {
         "Concept": ("Stephen Wolfram's computational irreducibility as a game: some systems have no shortcut, and "
                     "you must simulate every step. Others hide 'pockets of reducibility'. The tower makes that "
