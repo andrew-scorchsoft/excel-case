@@ -14,6 +14,7 @@ pip install -r requirements.txt
 python examples/treasure_map.py     # visual map case  -> out/treasure_map/
 python examples/vector_vault.py     # complexity-forcing vector-search case -> out/vector_vault/
 python examples/qubit_quarry.py     # quantum-circuit + Grover case (insight beats brute force) -> out/qubit_quarry/
+python examples/hollow_mountain.py  # sequel: altitude/caves/passages pathfinding + 3D voxel viewport -> out/hollow_mountain/
 python -m pytest -q
 ```
 
@@ -47,8 +48,10 @@ paths = b.save("out/my_case.xlsx")   # player .xlsx + .key.json + .solution.xlsx
 | File | Who gets it | Contents |
 |---|---|---|
 | `my_case.xlsx` | players | story, rules, levels, empty yellow answer cells, data sheets |
-| `my_case.solution.xlsx` | shareable after the event | red SOLUTION banner; answers filled in green; a "how it's solved" note next to each answer; an **Answer Key** sheet (answer, tolerance, points, explanation, reference formula shown as text); worked-solution sheets from `@b.solution` steps |
+| `my_case.solution.xlsx` | shareable after the event | red SOLUTION banner; answers filled in green; a "how it's solved" note next to each answer; a **Design Notes** sheet (concept, intended approach, why it's designed this way, traps, difficulty, research, plus the purpose of every worked sheet); an **Answer Key** sheet (answer, tolerance, points, explanation, reference formula shown as text); worked-solution sheets from `@b.solution` steps |
 | `my_case.key.json` | the grader only | machine-readable answers and tolerances |
+
+Design notes are required: `Case.design_notes` must have *Concept*, *Intended approach* and *Why it's designed this way*, and every `solution_sheet(name, purpose)` must say what it's for.
 
 The validators make sure these stay separate. `validate_workbook` fails the
 player file if it contains a solution sheet, the SOLUTION banner or a filled
@@ -73,6 +76,7 @@ Each question can carry two formulas:
 | `generators` | Seeded data: terrain noise, mazes, scatter, walks, BFS, names, codes, dice, cards, sentences, clustered vectors, an Excel-implementable hash embedding |
 | `complexity` | Excel limits and cost models; checks that the naive approach fails and the intended one works |
 | `validate` | Design checks, workbook checks (leaks, limits, names), determinism, formula cross-check through LibreOffice, grading |
+| `voxels` | 3D voxel scenes for cell-pixel viewports: camera maths (with Excel twins of each step), 5×7 pixel font, anamorphic hidden-word scenes with decoys, scene checks, animated GIF orbits |
 | `render` | Screenshots: a fast Pillow renderer (fills, fonts, borders, merges, emoji, conditional formatting) and a LibreOffice → PDF → PNG renderer; `montage` |
 | `recalc` | Headless LibreOffice recalculation (openpyxl never computes formulas) |
 

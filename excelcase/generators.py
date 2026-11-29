@@ -155,6 +155,36 @@ def bfs_path(grid: list[list[Any]], start: tuple[int, int], goal: tuple[int, int
     return path[::-1]
 
 
+def dijkstra(start, neighbours) -> tuple[dict, dict]:
+    """Generic weighted shortest paths. ``neighbours(node)`` yields (next_node, cost, label).
+    Returns (dist, prev) where prev[node] = (previous_node, label). Ties are broken by
+    insertion order, so results are deterministic."""
+    import heapq
+    dist, prev, seq = {start: 0}, {start: None}, 0
+    heap = [(0, 0, start)]
+    while heap:
+        d, _, node = heapq.heappop(heap)
+        if d > dist[node]:
+            continue
+        for nxt, cost, label in neighbours(node):
+            nd = d + cost
+            if nd < dist.get(nxt, float("inf")):
+                dist[nxt], prev[nxt] = nd, (node, label)
+                seq += 1
+                heapq.heappush(heap, (nd, seq, nxt))
+    return dist, prev
+
+
+def path_to(prev: dict, goal) -> list[tuple]:
+    """[(node, label_of_edge_into_node), ...] from start to goal using dijkstra's prev map."""
+    out = []
+    while goal is not None and goal in prev:
+        p = prev[goal]
+        out.append((goal, p[1] if p else None))
+        goal = p[0] if p else None
+    return out[::-1]
+
+
 # ---- tabular / game data ------------------------------------------------------------
 FIRST = ["Ada", "Bo", "Cyd", "Dee", "Eli", "Fay", "Gus", "Hal", "Ivy", "Jo", "Kit", "Lux",
          "Max", "Nia", "Oz", "Pip", "Quin", "Rae", "Sol", "Tam", "Uma", "Vic", "Wren", "Xan", "Yuri", "Zed"]

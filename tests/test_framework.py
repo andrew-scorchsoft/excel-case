@@ -16,7 +16,8 @@ from excelcase.model import _split  # noqa: E402
 def tiny_case(seed=1):
     r = gen.rng(seed)
     rolls = gen.dice(50, r)
-    case = Case("Tiny", seed=seed, total_points=100)
+    case = Case("Tiny", seed=seed, total_points=100, design_notes={
+        "Concept": "Dice counting.", "Intended approach": "COUNTIF and SUM.", "Why it's designed this way": "Smoke test."})
     case.ctx.data["rolls"] = rolls
     l1 = case.level(1, "Count", "Count things.")
     l1.q("L1Q1", "How many sixes?", lambda c: c["rolls"].count(6), excel_formula="COUNTIF(Rolls,6)",
@@ -195,9 +196,9 @@ def test_solution_steps_only_in_solution(tmp_path):
     b = CaseBuilder(case)
     @b.solution
     def extra(b):
-        b.solution_sheet("Working").cell(1, 1, "worked")
+        b.solution_sheet("Working", "Shows the working.").cell(1, 1, "worked")
     with pytest.raises(RuntimeError):
-        b.solution_sheet("Too early")
+        b.solution_sheet("Too early", "x")
     paths = b.save(tmp_path / "t.xlsx")
     from openpyxl import load_workbook
     assert "Working" in load_workbook(paths["solution"]).sheetnames
@@ -225,3 +226,65 @@ def test_vault_example_small(tmp_path, monkeypatch):
     b, paths = vv.build(5, tmp_path)
     rep = validate.full_check(b, paths, formulas=False)
     assert rep.ok, str(rep)
+
+
+def test_design_notes_required(tmp_path):
+    case = tiny_case(); case.design_notes = {}
+    b = CaseBuilder(case); paths = b.save(tmp_path / "t.xlsx")
+    rep = validate.validate_solution(paths["solution"], paths["key"], case)
+    assert any(i.code == "design-notes-missing" for i in rep.issues)
+
+
+def test_design_notes_sheet_lists_worked_sheets(tmp_path):
+    from openpyxl import load_workbook
+    case = tiny_case(); b = CaseBuilder(case)
+    @b.solution
+    def extra(b):
+        b.solution_sheet("Working", "Explains the dice.")
+    paths = b.save(tmp_path / "t.xlsx")
+    ws = load_workbook(paths["solution"])["Design Notes"]
+    text = " ".join(str(c.value) for row in ws.iter_rows() for c in row if c.value)
+    assert "Concept" in text and "Why it's designed this way" in text and "Explains the dice." in text
+    with pytest.raises(ValueError):
+        b2 = CaseBuilder(tiny_case()); b2._in_solution = True; b2.solution_sheet("X", " ")
+
+
+# ---- 3D viewport --------------------------------------------------------------------
+def test_viewport_scene_properties():
+    import random
+    from dataclasses import replace
+    import numpy as np
+    from excelcase.voxels import Camera, anamorphic_scene, check_scene, text_bitmap, xround
+    views = [(Camera(0, 0), "AHOY"), (Camera(90, 10), "GHOST"), (Camera(200, 20), "PEARL")]
+    P = anamorphic_scene(views, random.Random(4), n_noise=500, n_decoys_per_view=100)
+    assert check_scene(P, views) == []
+    cam = views[1][0]
+    assert not np.array_equal(replace(cam, yaw=cam.yaw + 3).render(P), text_bitmap("GHOST", cam.W, cam.H))
+    assert not np.array_equal(cam.render(P, clip=False), text_bitmap("GHOST", cam.W, cam.H))
+    assert list(xround(np.array([0.5, 1.5, -0.5, 2.5]))) == [1, 2, -1, 3]   # Excel ROUND, not banker's
+
+
+def test_hollow_mountain_design_properties():
+    import hollow_mountain as hm
+    d = hm.generate(21)
+    surf = hm.gen.dijkstra(("S", *d["start"]), hm.neighbours_factory(d, surface_only=True))[0]
+    assert all(("S", *v) not in surf for v in d["vantages"])          # pillars: unreachable by climbing
+    no_pass = hm.gen.dijkstra(("S", *d["start"]), hm.neighbours_factory(d, use_passages=False))[0]
+    assert ("S", *d["vantages"][1]) not in no_pass                    # B needs a hidden passage
+    assert ("S", *d["vantages"][0]) in no_pass                        # A needs the caves only
+
+
+@pytest.mark.slow
+def test_hollow_mountain_excel_viewport_end_to_end(tmp_path):
+    """The solution's Excel camera formulas, recalculated by LibreOffice, must draw lookout A's word."""
+    import numpy as np
+    from openpyxl import load_workbook
+    import hollow_mountain as hm
+    from excelcase.recalc import recalculate
+    from excelcase.voxels import text_bitmap
+    b, paths = hm.build(21, tmp_path)
+    assert validate.full_check(b, paths, formulas=False).ok
+    ws = load_workbook(recalculate(paths["solution"], tmp_path / "r.xlsx"), data_only=True)["Viewport"]
+    cam = hm.BASE_CAM
+    img = np.array([[ws.cell(4 + v, 6 + u).value for u in range(cam.W)] for v in range(cam.H)])
+    assert np.array_equal(img, text_bitmap(b.case.ctx.data["words"][0], cam.W, cam.H))

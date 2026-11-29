@@ -51,6 +51,7 @@ class CaseBuilder:
         self._solution_steps: list[Callable[["CaseBuilder"], None]] = []
         self.data_sheets: dict[str, Worksheet] = {}
         self.solution_sheets: list[str] = []
+        self.solution_purposes: dict[str, str] = {}
         self._in_solution = False
 
     # ---- designer hooks ---------------------------------------------------------
@@ -73,11 +74,17 @@ class CaseBuilder:
         self._solution_steps.append(fn)
         return fn
 
-    def solution_sheet(self, name: str, gridlines: bool = True, tab_colour: str = "C00000") -> Worksheet:
+    def solution_sheet(self, name: str, purpose: str, gridlines: bool = True,
+                       tab_colour: str = "C00000") -> Worksheet:
+        """Create a worked-solution sheet. ``purpose`` (required) says what the sheet shows
+        and how it supports the intended approach; it is listed on the Design Notes sheet."""
         if not self._in_solution:
             raise RuntimeError("solution_sheet() may only be called inside a @builder.solution step")
+        if not purpose or not purpose.strip():
+            raise ValueError(f"solution sheet {name!r} needs a purpose")
         ws = self.data_sheet(name, gridlines=gridlines, tab_colour=tab_colour)
         self.solution_sheets.append(name)
+        self.solution_purposes[name] = purpose.strip()
         return ws
 
     # ---- case sheet -------------------------------------------------------------
@@ -184,7 +191,8 @@ class CaseBuilder:
             meta = dict(title=self.case.title, seed=self.case.seed,
                         total_points=sum(q.points for q in self.case.questions if not self._is_bonus(q)),
                         answer_cells={k: f"{self.case_ws.title}!{v}" for k, v in self.answer_cells.items()},
-                        solution_sheets=["Answer Key", *self.solution_sheets])
+                        solution_sheets=["Design Notes", "Answer Key", *self.solution_sheets],
+                        solution_purposes=self.solution_purposes)
             kp.write_text(json.dumps(dict(meta=meta, answers=answers), indent=2, default=str))
             out["key"] = kp
         return out
@@ -252,6 +260,40 @@ class CaseBuilder:
         # 4. designer's worked-solution steps
         for step in self._solution_steps:
             step(self)
+        # 5. design notes (after the steps so every worked sheet's purpose is known)
+        self._render_design_notes()
+
+    def _render_design_notes(self) -> None:
+        from .model import DESIGN_SECTIONS, OPTIONAL_DESIGN_SECTIONS
+        t, notes = self.theme, self.case.design_notes
+        dn = self.wb.create_sheet("Design Notes", 1)
+        dn.sheet_properties.tabColor = "C00000"
+        hide_gridlines(dn)
+        set_widths(dn, {1: 2, 2: 26, 3: 110})
+        apply(dn.cell(1, 2, f"{self.case.title} – design notes"), **t.title())
+        dn.row_dimensions[1].height = 32
+        dn.cell(2, 2, "Why this case exists, how it is meant to be solved, and the thinking behind each choice.") \
+            .font = Font(name=t.font, italic=True, color=t.muted)
+        r = 4
+        order = [*DESIGN_SECTIONS, *OPTIONAL_DESIGN_SECTIONS]
+        sections = [k for k in order if k in notes] + [k for k in notes if k not in order]
+        for name in sections:
+            banner(dn, r, name, 2, 3, t); r += 1
+            body = notes[name]
+            items = body if isinstance(body, (list, tuple)) else [body]
+            for item in items:
+                txt = f"•  {item}" if isinstance(body, (list, tuple)) else str(item)
+                r = write_paragraph(dn, r, 2, txt, 2, chars_per_line=125)
+            r += 1
+        if self.solution_purposes:
+            banner(dn, r, "Worked-solution sheets in this file", 2, 3, t); r += 1
+            for name, purpose in self.solution_purposes.items():
+                dn.cell(r, 2, name).font = Font(name=t.font, bold=True, color=t.accent)
+                dn.cell(r, 2).alignment = Alignment(vertical="top")
+                c = dn.cell(r, 3, purpose)
+                apply(c, **t.body())
+                dn.row_dimensions[r].height = max(15, 15 * -(-len(purpose) // 115))
+                r += 1
 
     def fill_answers(self, answers: dict | None = None, use_formulas: bool = False) -> None:
         """Write answers (or each question's reference ``excel_formula``) into answer cells."""

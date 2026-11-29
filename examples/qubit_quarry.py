@@ -251,6 +251,38 @@ def make_case(seed: int = 3) -> Case:
     l = next(rr for rr in range(best + 1, G_MAX_R + 1) if grov[rr] < 0.01)
     b.q("B1", "What is the first r after that peak where the success probability falls below 0.01?", lambda c: l,
         explanation=lambda c: f"Grover overshoots: past the peak the amplitude rotates away again. P(r) first drops below 0.01 at r = {l} (P = {grov[l]:.5f}).")
+    case.design_notes = {
+        "Concept": ("Players build a working quantum-computer simulator from a written spec, then meet a problem "
+                    "(Grover's search on 16 qubits) that the simulator is too slow for. The insight is the key."),
+        "Intended approach": [
+            "L1: classical bit logic only (BITXOR / BITAND / BITRSHIFT) on a single integer.",
+            "L2–L4: a general APPLY(state, step) LAMBDA over a 32-row amplitude column, REDUCE'd over the circuit; "
+            "probabilities are squares.",
+            "L5: recognise that the diffuser reflects every amplitude about the mean, so each round is two array "
+            "operations; or recognise the rotation and use P(r) = sin²((2r+1)θ).",
+        ],
+        "Why it's designed this way": [
+            "Nobody has a pre-made gate-simulator LAMBDA, so everyone starts from the same written rules.",
+            "Rules are given as index arithmetic, not matrices or bra-ket notation, so no physics knowledge is "
+            "needed and everything maps to Excel bit functions.",
+            "Only real-valued gates (H, X, Z, RY, CNOT, CZ, SWAP), because Excel's complex-number functions would "
+            "be a distraction from the ideas.",
+            "The prelude is classical so L1 is quick, but it still checks the bit-ordering convention before amplitudes appear.",
+            "L3 deliberately asks for a *negative* amplitude: sign errors are the most common bug.",
+            "Grover is sized (65,536 amplitudes × 200 rounds × 66 gates) so gate-by-gate needs about 3.5 billion "
+            "operations and fails, while the insight needs about 40 million or 1,000. The ComplexityReport in code checks this.",
+        ],
+        "Traps & alternative routes": [
+            "Treating qubit 0 as the most significant bit flips every index.",
+            "Testing amplitude = 0 with exact equality fails on floating-point dust; use ABS() < 1E-9.",
+            "The diffuser equals the reflection only up to a global sign of −1, which doesn't affect probabilities. "
+            "That's why the questions only ask for probabilities in L5.",
+        ],
+        "Research background": [
+            "Grover, 'A fast quantum mechanical algorithm for database search' (1996).",
+            "State-vector simulation as used in quantum SDKs; amplitude amplification geometry gives the closed form.",
+        ],
+    }
     return case
 
 
@@ -335,7 +367,9 @@ def build(seed: int = 3, outdir: str | Path = "out/qubit_quarry"):
         from openpyxl.chart import LineChart, Reference
         from openpyxl.formatting.rule import ColorScaleRule
         # state vector after every step, colour-coded (red negative, blue positive)
-        ws = b.solution_sheet("State trace", gridlines=False)
+        ws = b.solution_sheet("State trace", "Every amplitude after every step (columns = steps, rows = basis "
+                              "indices), coloured red/blue by sign. Players can find the first step where "
+                              "their simulator differs; sign errors show up as a red/blue swap.", gridlines=False)
         ws.cell(1, 2, "Amplitude of every basis index after each step (red < 0 < blue)").font = Font(bold=True, size=13)
         sheets.set_widths(ws, {1: 2, 2: 7, 3: 9})
         ws.cell(3, 2, "Index").font = Font(bold=True)
@@ -361,7 +395,10 @@ def build(seed: int = 3, outdir: str | Path = "out/qubit_quarry"):
         ws.freeze_panes = "D4"
 
         # Grover curve: live closed form next to the reflection simulation
-        gw = b.solution_sheet("Grover curve")
+        gw = b.solution_sheet("Grover curve", "Success probability for r = 0…200 using two independent shortcuts: "
+                              "live Excel closed-form formulas and the reflect-about-mean simulation. They "
+                              "agree, which confirms the insight Level 5 relies on, and the chart shows the "
+                              "peak and the overshoot (bonus).")
         gw.cell(1, 2, "Grover success probability by iteration count").font = Font(bold=True, size=13)
         gw.cell(2, 2, "θ").font = Font(bold=True)
         gw.cell(2, 3, f"=ASIN(SQRT({G_MARKED}/2^{G_Q}))")

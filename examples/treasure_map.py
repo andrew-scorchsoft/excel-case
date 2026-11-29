@@ -130,6 +130,33 @@ def make_case(seed: int = 7) -> Case:
         lambda c: sheets.col(1 + max(range(COLS), key=lambda j: (sum(c['grid'][i][j] == 'F' for i in range(ROWS)), -j))),
         answer_type="text", explanation="Count F in each column (BYCOL + COUNTIF) and take the first maximum.",
         solution_formula='INDEX(CHAR(64+SEQUENCE(1,26)),XMATCH(MAX(BYCOL(Map,LAMBDA(c,COUNTIF(c,"F")))),BYCOL(Map,LAMBDA(c,COUNTIF(c,"F")))))   // A..Z only; extend for AA..AD')
+    case.design_notes = {
+        "Concept": ("A first, friendly visual case: a treasure island drawn in cells. Each level adds one idea "
+                    "(lookup → simulation → weighted sum → distance → search) on the same map, so the formulas build up."),
+        "Intended approach": [
+            "L1: COUNTIF / INDEX on the named Map range. Warms up the coordinate system.",
+            "L2: turn the log into one position per move (REDUCE or a running helper column), clamped to the map.",
+            "L3: expand moves into single steps and price each square entered: the first time per-step detail matters.",
+            "L4: distance over a 2D array (ROW/COLUMN arithmetic on the whole map), with tie-breaks.",
+            "L5: breadth-first search, the first level where a loop-until-done LAMBDA is needed.",
+        ],
+        "Why it's designed this way": [
+            "The map holds terrain *codes* coloured by conditional formatting, not paint, so it is both a picture and "
+            "data. Players can see the island and still compute on it.",
+            "Icons sit on top of the codes as their own terrain ('*'), so 'what is under the gem?' never comes up.",
+            "Walking off the map is a deliberate edge case with an explicit rule, the kind of tie-break real "
+            "cases are decided on.",
+            "Every early level has a worked example, so players can check their formula before using it on the whole log.",
+            "Level points rise 1:2:3:4:5, so finishing L5 is worth more than the first three levels combined.",
+        ],
+        "Traps & alternative routes": [
+            "Clamping only at the end of the whole log (instead of per move) gives a wrong L2.",
+            "Counting a blocked step as free gives a wrong L3; the rules say it still costs energy.",
+            "L5 can be done by hand on a 30×30 map, but it is slow. Players with a BFS LAMBDA ready finish in seconds; "
+            "the sequel (Hollow Mountain) is designed to break exactly that LAMBDA.",
+        ],
+        "Difficulty curve": "L1–L2 everyone · L3–L4 confident users · L5 LAMBDA users · Bonus is quick if you know BYCOL.",
+    }
     return case
 
 
@@ -162,7 +189,10 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
 
     @b.solution
     def route_sheet(b: CaseBuilder):
-        ws = b.solution_sheet("Route", gridlines=False)
+        ws = b.solution_sheet("Route", "Left map: the captain's log replayed step by step with arrows, ending at "
+                              "the red ✖ (L2, L3, L4). Right map: one shortest path from ▶ to the castle (L5). "
+                              "The table gives each move's end square and energy, so a player can find where "
+                              "their own replay went wrong.", gridlines=False)
         ws.cell(1, 2, "Worked solution – left: the captain's log route (L2/L3). Right: a shortest path to the castle (L5).") \
             .font = Font(bold=True, size=13)
         static = {code: t for code, t in COLOURS.items()}

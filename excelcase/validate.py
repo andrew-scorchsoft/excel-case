@@ -221,10 +221,18 @@ def validate_solution(solution_path: str | Path, key_path: str | Path, case: Cas
     wrong = [q for q, r in g.per_question.items() if not r["correct"]]
     if wrong:
         rep.add("error", "solution-incomplete", f"solution file has wrong/missing answers for {wrong}")
+    purposes = key_doc["meta"].get("solution_purposes", {})
+    for name in key_doc["meta"].get("solution_sheets", []):
+        if name not in ("Design Notes", "Answer Key") and not purposes.get(name):
+            rep.add("error", "sheet-without-purpose", f"worked sheet '{name}' does not explain its purpose")
     if case is not None:
+        from .model import DESIGN_SECTIONS
         missing = [q.id for q in case.questions if not q.explain(case.ctx)]
         if missing:
             rep.add("warning", "no-explanation", f"no 'how it's solved' text for {missing}")
+        gaps = [s for s in DESIGN_SECTIONS if not case.design_notes.get(s)]
+        if gaps:
+            rep.add("error", "design-notes-missing", f"design notes lack required sections {gaps}")
     return rep
 
 

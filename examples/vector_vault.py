@@ -152,6 +152,35 @@ def make_case(seed: int = 11, **kw) -> Case:
     b.q("B1", "Which centroid is chosen as nearest by the most queries? (ties: lowest)",
         lambda c: c["cent_ids"][int(np.bincount((q @ C.T).argmax(1), minlength=K).argmax())], answer_type="text",
         explanation="Nearest centroid for every query (L4 logic in BYROW), then mode of the results: tally with COUNTIF, take the first maximum.")
+    case.design_notes = {
+        "Concept": ("Two ideas from modern search systems in a spreadsheet: build a text embedding from "
+                    "string formulas, then run an approximate nearest-neighbour (IVF) index the way a vector "
+                    "database does."),
+        "Intended approach": [
+            "Part A (L1–L3): one LAMBDA that embeds a title (MID/CODE/MOD/SEQUENCE), reused with BYROW for all titles; "
+            "cosine similarity with SUMPRODUCT/SUMSQ.",
+            "Part B (L4–L6): per query, MMULT against 100 centroids, FILTER the chosen cluster, MMULT again, XMATCH "
+            "the best, wrapped in a LAMBDA and run with BYROW over 2,000 queries.",
+        ],
+        "Why it's designed this way": [
+            "The answer is *defined* by the engine's algorithm (search only the nearest centroid's cluster). Exact "
+            "brute force is not only slow (40M similarities) but also gives different answers for about a third of the "
+            "queries, so it cannot be used as a shortcut. L6Q2 asks how often they differ, which makes the point "
+            "explicit.",
+            "The embedding is defined with operations Excel has (CODE, MOD), so it is learnable in 30 minutes but "
+            "nobody will have a ready-made LAMBDA for it.",
+            "The data is clustered on purpose; that structure is what makes the index meaningful.",
+        ],
+        "Traps & alternative routes": [
+            "Using the cluster label of the *nearest artifact* instead of the nearest centroid gives wrong answers.",
+            "Trigram windows include the padding spaces; forgetting them changes every count.",
+            "Ties go to the lowest ID: XMATCH's first match handles this automatically.",
+        ],
+        "Research background": [
+            "Hashing-trick feature vectors (Weinberger et al., 2009).",
+            "Inverted-file (IVF) approximate nearest-neighbour search, as used in FAISS and vector databases.",
+        ],
+    }
     return case
 
 
@@ -198,14 +227,18 @@ def build(seed: int = 11, outdir: str | Path = "out/vector_vault"):
     qs.freeze_panes = "C3"
     @b.solution
     def worked(b: CaseBuilder):
-        ws = b.solution_sheet("Embeddings")
+        ws = b.solution_sheet("Embeddings", "The hashed-trigram embedding of every library title (Levels 1–3). "
+                              "A player can compare any of their rows with these to find a bug in their "
+                              "MID/CODE/MOD pipeline.")
         sheets.set_widths(ws, {1: 2, 2: 8, 3: 40})
         hdr = ["ID", "Title", *[f"b{i}" for i in range(EMB_DIMS)]]
         sheets.write_table(ws, 2, 2, hdr, [(i, t, *gen.hash_embed(t, EMB_DIMS)) for i, t in zip(d["lib_ids"], d["titles"])],
                            name="SolEmbeddings")
         ws.freeze_panes = "D3"
 
-        tr = b.solution_sheet("Engine trace")
+        tr = b.solution_sheet("Engine trace", "For every query: nearest centroid, cluster size, the engine's (indexed) "
+                              "answer, its similarity, the true nearest artifact and whether they differ. It shows "
+                              "why exact search gives different answers from the engine's index search (Levels 4–6).")
         sheets.set_widths(tr, {1: 2, 2: 9, 3: 11, 4: 11, 5: 11, 6: 11, 7: 11, 8: 9})
         Q, C, D = np.array(d["queries"]), np.array(d["centroids"]), np.array(d["docs"])
         best_c = (Q @ C.T).argmax(1)

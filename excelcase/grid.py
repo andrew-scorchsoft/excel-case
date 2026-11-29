@@ -183,6 +183,17 @@ class GridCanvas:
                                font=Font(color=hexc) if hide_values else None, stopIfTrue=True)
             self.ws.conditional_formatting.add(self.range.replace("$", ""), rule)
 
+    def colour_scale(self, start: tuple[float, str], end: tuple[float, str],
+                     mid: tuple[float, str] | None = None) -> None:
+        """Numeric heatmap (e.g. altitude). Values below/above clamp to the end colours.
+        Add value-specific ``conditional_colours`` *first* to override (e.g. 0 = sea)."""
+        from openpyxl.formatting.rule import ColorScaleRule
+        kw = dict(start_type="num", start_value=start[0], start_color=start[1].lstrip("#"),
+                  end_type="num", end_value=end[0], end_color=end[1].lstrip("#"))
+        if mid:
+            kw.update(mid_type="num", mid_value=mid[0], mid_color=mid[1].lstrip("#"))
+        self.ws.conditional_formatting.add(self.range.replace("$", ""), ColorScaleRule(**kw))
+
     def name(self, wb, defined_name: str) -> None:
         """Register the grid as a named range so formulas can say =INDEX(Map, r, c)."""
         add_name(wb, defined_name, self.ws, self.range)

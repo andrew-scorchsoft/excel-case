@@ -23,6 +23,9 @@ from typing import Any, Callable, Literal
 
 AnswerType = Literal["number", "text"]
 
+DESIGN_SECTIONS = ("Concept", "Intended approach", "Why it's designed this way")
+OPTIONAL_DESIGN_SECTIONS = ("Traps & alternative routes", "Difficulty curve", "Research background")
+
 
 @dataclass
 class Question:
@@ -91,6 +94,9 @@ class Case:
     author: str = ""
     seed: int | None = None
     ctx: CaseContext = field(default_factory=CaseContext)
+    # Designer's rationale, rendered as the "Design Notes" sheet of the solution file.
+    # Required sections: see DESIGN_SECTIONS. Values may be str or list[str] (bullets).
+    design_notes: dict[str, Any] = field(default_factory=dict)
 
     def level(self, number: int, title: str, description: str = "", points: int = 0,
               bonus: bool = False) -> Level:
