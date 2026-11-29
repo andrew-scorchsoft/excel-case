@@ -42,13 +42,27 @@ British battle "Whodunnit"), and press coverage (PCWorld, TechRadar, The Registe
    *wrong by definition* (the case defines the algorithm, as with the vault's
    indexed search). `assert_forces_approach` turns that into a test.
 
-## Ideas for unusual cases (future)
+## Research-flavoured cases that pre-made LAMBDAs won't cover
 
-- Vector search / embeddings (done: `examples/vector_vault.py`).
-- Cellular automata: N generations of a 100×100 board. You need a LAMBDA/REDUCE
-  loop because one sheet per generation doesn't scale.
-- Graph problems: shortest paths, flood fills or connected components on maps
-  (BFS without VBA).
-- Cipher/whodunnit chains, where each answer is the key for the next level.
-- Compression/encoding: run-length or Huffman encoding of a pixel-art grid.
-- Monte-Carlo with fixed "random" tables so answers are still deterministic.
+Top players bring a library of LAMBDAs (grid walkers, parsers, BFS, sorting
+helpers). To get past that, base a case on an *idea* that isn't in anyone's
+library, and make the last level fall to an *insight* rather than raw compute.
+
+| Idea | Research hook | Why it's hard | The insight that cracks the top level | Visual? |
+|---|---|---|---|---|
+| **Quantum circuit simulation + Grover search** (built: `examples/qubit_quarry.py`) | Grover 1996; state-vector simulation as used in today's quantum SDKs | Amplitudes, negative interference, bit-indexed gates (BITAND/BITXOR) | The diffuser reflects amplitudes about the mean; then P(r)=sin²((2r+1)θ) | Circuit diagram |
+| **Tropical (min-plus) algebra** | Tropical geometry; ReLU networks are tropical rational maps (Zhang, Naitzat & Lim 2018) | Must redefine matrix multiply as ⊕=MIN, ⊗=+ ; no built-in | Shortest paths of ≤k hops = k-th tropical power; use repeated squaring (log k) instead of k multiplies | Road map |
+| **Abelian sandpiles** | Bak–Tang–Wiesenfeld; the sandpile group and identity element (fractal) | Topple until stable: an unbounded loop, avalanches | Toppling order doesn't matter (abelian property), so topple every unstable cell at once with whole-grid array steps | Fractal grid |
+| **HyperLogLog / Count-Min sketch** | Flajolet et al. 2007; HLL++ (Heule et al. 2013) | Probabilistic estimates, hashing, leading-zero counts, harmonic means | Answers are *defined* as the sketch's estimate, so an exact COUNT(UNIQUE()) is wrong by definition | – |
+| **Hyperdimensional computing** | Vector-symbolic architectures (Kanerva; Kleyko et al. survey 2022) | Encode records by binding (XOR / ×) and bundling (majority), then query a memory by unbinding | Binding is its own inverse, so you can "ask" a superposed vector for a field | Bit strips |
+| **Wave Function Collapse** | Gumin 2016; constraint propagation for procedural generation | Constraint propagation with min-entropy choice and deterministic tie-breaks | Arc consistency: propagate constraints rather than search | Tile map |
+| **Lattice reduction / LLL (2D Gauss reduction)** | Post-quantum lattice cryptography (e.g. ML-KEM / Kyber) | The "shortest vector" is non-obvious; naive search explodes | Gauss–Lagrange reduction gives the shortest vector in a few swaps | Lattice plot |
+
+Patterns that make these work as cases:
+- **Define the algorithm in the case** (e.g. "the engine's answer counts"), so
+  the familiar shortcut gives the wrong answer.
+- **Ladder from the literal spec to the insight**: early levels make players
+  implement the rules literally (small n), the final level scales n until only
+  the insight survives. Back that claim with `assert_forces_approach`.
+- **Verify three ways in tests**: a literal simulator, the insight, and a
+  textbook or closed-form version must agree (see `tests/test_framework.py`).

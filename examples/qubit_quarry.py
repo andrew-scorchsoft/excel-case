@@ -1,0 +1,315 @@
+"""Example 3 - a research-flavoured case: "Qubit Quarry" (quantum circuit simulation).
+
+Why it's hard to crack:
+* Nobody arrives with a pre-built quantum-gate LAMBDA. Players must turn a
+  verbal spec (bit-indexed amplitude pairs, CNOT as XOR swaps, ...) into a
+  state-vector simulator built from BITAND/BITXOR/MAKEARRAY/REDUCE.
+* The concepts are unfamiliar: amplitudes can be negative and cancel
+  (interference), and probability = amplitude².
+* The final level (Grover's search on 16 qubits = 65,536 amplitudes, up to 200
+  iterations) is far too big to run gate by gate. Two insights crack it:
+    1. the "diffuser" gate sequence H·X·MCZ·X·H just reflects every amplitude
+       about the mean (a -> 2*mean - a, up to a global sign);
+    2. it then has a closed form: P(r) = sin²((2r+1)·asin(√(M/N))).
+  The ComplexityReport below proves gate-by-gate is infeasible and the insight
+  routes are not.
+
+    python examples/qubit_quarry.py [seed]
+"""
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np
+from openpyxl.styles import Alignment, Font
+
+from excelcase import Case, CaseBuilder, ComplexityReport, GridCanvas, Legend, assert_forces_approach
+from excelcase import generators as gen, sheets
+from excelcase.complexity import Approach
+
+N_Q, STEPS, PRELUDE = 5, 36, 8
+G_Q, G_MARKED, G_MAX_R = 16, 5, 200
+TWO_Q = {"CNOT", "CZ", "SWAP"}
+S2 = 1 / math.sqrt(2)
+
+
+# ---- simulator: a literal implementation of the rules printed on the Case sheet ----
+def matrix(gate: str, angle: float | None = None):
+    if gate == "H": return (S2, S2, S2, -S2)
+    if gate == "X": return (0, 1, 1, 0)
+    if gate == "Z": return (1, 0, 0, -1)
+    if gate == "RY":
+        h = math.radians(angle) / 2
+        return (math.cos(h), -math.sin(h), math.sin(h), math.cos(h))
+    raise ValueError(gate)
+
+
+def apply(state: np.ndarray, g: dict, marked=()) -> np.ndarray:
+    n = int(math.log2(len(state)))
+    idx = np.arange(len(state))
+    gate, t, c = g["gate"], g.get("target"), g.get("control")
+    new = state.copy()
+    if gate in ("H", "X", "Z", "RY"):
+        a, b, cc, d = matrix(gate, g.get("angle"))
+        i = idx[((idx >> t) & 1) == 0]
+        j = i | (1 << t)
+        new[i] = a * state[i] + b * state[j]
+        new[j] = cc * state[i] + d * state[j]
+    elif gate == "CNOT":
+        new = state[idx ^ ((((idx >> c) & 1)) << t)]
+    elif gate == "CZ":
+        new[(((idx >> c) & 1) & ((idx >> t) & 1)) == 1] *= -1
+    elif gate == "SWAP":
+        bt, bc = (idx >> t) & 1, (idx >> c) & 1
+        new = state[idx ^ ((bt ^ bc) << t) ^ ((bt ^ bc) << c)]
+    elif gate == "MCZ":
+        new[(1 << n) - 1] *= -1
+    elif gate == "ORACLE":
+        new[list(marked)] *= -1
+    else:
+        raise ValueError(gate)
+    return new
+
+
+def run(circuit: list[dict], n: int, upto: int | None = None) -> np.ndarray:
+    s = np.zeros(2 ** n); s[0] = 1.0
+    for g in circuit[:upto]:
+        s = apply(s, g)
+    return s
+
+
+def grover_iteration_gates(n: int) -> list[dict]:
+    """One Grover iteration exactly as listed on the Grover sheet."""
+    gs = [{"gate": "ORACLE"}]
+    for name in ("H", "X"):
+        gs += [{"gate": name, "target": q} for q in range(n)]
+    gs.append({"gate": "MCZ"})
+    for name in ("X", "H"):
+        gs += [{"gate": name, "target": q} for q in range(n)]
+    return gs
+
+
+def grover_gate_by_gate(n: int, marked, iters: int) -> list[float]:
+    """Slow reference: literal gate simulation. Returns success prob after r=0..iters."""
+    s = np.zeros(2 ** n); s[0] = 1.0
+    for q in range(n):
+        s = apply(s, {"gate": "H", "target": q})
+    out = [float(np.sum(s[list(marked)] ** 2))]
+    for _ in range(iters):
+        for g in grover_iteration_gates(n):
+            s = apply(s, g, marked)
+        out.append(float(np.sum(s[list(marked)] ** 2)))
+    return out
+
+
+def grover_reflection(n: int, marked, iters: int) -> list[float]:
+    """Insight 1: oracle = sign flip, diffuser = reflect about the mean."""
+    s = np.full(2 ** n, 1 / math.sqrt(2 ** n))
+    out = [float(np.sum(s[list(marked)] ** 2))]
+    for _ in range(iters):
+        s[list(marked)] *= -1
+        s = 2 * s.mean() - s
+        out.append(float(np.sum(s[list(marked)] ** 2)))
+    return out
+
+
+def grover_closed_form(n: int, m: int, r: int) -> float:
+    """Insight 2."""
+    th = math.asin(math.sqrt(m / 2 ** n))
+    return math.sin((2 * r + 1) * th) ** 2
+
+
+# ---- data -------------------------------------------------------------------------------
+def generate(seed: int) -> dict:
+    r = gen.rng(seed)
+    circ = []
+    def two(kind):
+        t, c = r.sample(range(N_Q), 2)
+        return {"gate": kind, "target": t, "control": c}
+    for _ in range(PRELUDE):   # classical, reversible prelude
+        k = r.choice(["X", "X", "X", "CNOT", "CNOT", "SWAP"])
+        circ.append(two(k) if k in TWO_Q else {"gate": k, "target": r.randrange(N_Q)})
+    circ += [{"gate": "H", "target": q} for q in r.sample(range(N_Q), 3)]
+    while len(circ) < STEPS:
+        k = r.choices(["H", "X", "Z", "RY", "CNOT", "CZ", "SWAP"], weights=[4, 1, 1, 4, 4, 2, 1])[0]
+        if k in TWO_Q:
+            circ.append(two(k))
+        elif k == "RY":
+            circ.append({"gate": k, "target": r.randrange(N_Q), "angle": 22.5 * r.randint(1, 15)})
+        else:
+            circ.append({"gate": k, "target": r.randrange(N_Q)})
+    for i, g in enumerate(circ, start=1):
+        g["step"] = i
+    marked = sorted(r.sample(range(2 ** G_Q), G_MARKED))
+    amp_probe = r.randrange(2 ** N_Q)
+    return dict(circuit=circ, marked=marked, amp_probe=amp_probe, qubit_probe=r.randrange(N_Q))
+
+
+def make_case(seed: int = 3) -> Case:
+    d = generate(seed)
+    circ = d["circuit"]
+    final = run(circ, N_Q)
+    probs = final ** 2
+    grov = grover_reflection(G_Q, d["marked"], G_MAX_R)
+    # probe a clearly non-zero amplitude, preferring a negative one (sign errors are the classic slip)
+    cands = [i for i in range(2 ** N_Q) if final[i] < -0.05] or [i for i in range(2 ** N_Q) if abs(final[i]) > 0.05]
+    d["amp_probe"] = cands[d["amp_probe"] % len(cands)]
+    case = Case(title="Qubit Quarry", tagline="Five qubits, one circuit, and a needle in 65,536 haystacks.",
+                seed=seed, author="excelcase demo",
+                story=("The quarry's quantum computer has crashed mid-calculation. Rebuild its state by hand. "
+                       "The Circuit sheet shows the 5-qubit program as a diagram and as a table. The Grover "
+                       "sheet describes a 16-qubit search the machine was running when it died.\n\n"
+                       "A quantum state is a list of 2ⁿ real amplitudes, one per basis index 0 … 2ⁿ−1. "
+                       "Gates rewrite the list. Measuring gives index i with probability amplitude(i)²."),
+                rules=[
+                    "Qubit k is bit k of the basis index (qubit 0 = least significant bit). Index 6 = |00110⟩ "
+                    "means q1 = q2 = 1.",
+                    "Start state: amplitude 1 at index 0, all others 0.",
+                    "Single-qubit gate [[a,b],[c,d]] on qubit t: for each index i whose bit t is 0, let j = i + 2^t; "
+                    "then new(i) = a·old(i) + b·old(j) and new(j) = c·old(i) + d·old(j).",
+                    "H = [[s, s],[s, −s]] with s = 1/√2.   X = [[0,1],[1,0]].   Z = [[1,0],[0,−1]].   "
+                    "RY(θ) = [[cos θ/2, −sin θ/2],[sin θ/2, cos θ/2]] with θ in degrees (Angle column).",
+                    "CNOT(control c, target t): new(i) = old(i XOR 2^t) for every index i whose bit c is 1. "
+                    "Other amplitudes are unchanged.",
+                    "CZ(c, t): negate the amplitude of every index where bits c and t are both 1.",
+                    "SWAP(c, t): new(i) = old(i with bits c and t exchanged).",
+                    "MCZ: negate the amplitude of the all-ones index. ORACLE: negate the amplitude of every "
+                    "marked index (Grover sheet).",
+                    "Answers rounded to 4 decimals are accepted within ±0.00006. Ties go to the lowest index."])
+    case.ctx.data.update(d)
+
+    l1 = case.level(1, "Wiring", "The first 8 steps contain only X, CNOT and SWAP, so the state stays a single basis index.")
+    l1.q("L1Q1", "How many two-qubit gates (CNOT, CZ, SWAP) does the whole circuit contain?",
+         lambda c: sum(g["gate"] in TWO_Q for g in c["circuit"]),
+         example=f"the first 8 steps contain {sum(g['gate'] in TWO_Q for g in circ[:8])}.")
+    after = lambda k: int(np.argmax(np.abs(run(circ, N_Q, k))))
+    l1.q("L1Q2", "After step 8, which basis index has amplitude 1?", lambda c: after(PRELUDE),
+         example=f"after step 3 it is index {after(3)}.")
+
+    l2 = case.level(2, "Superposition", "Hadamards split each amplitude in two.")
+    nz = lambda k: int(np.sum(np.abs(run(circ, N_Q, k)) > 1e-9))
+    l2.q("L2Q1", "After step 16, how many basis indices have a non-zero amplitude?", lambda c: nz(16),
+         example=f"after step 9 there are {nz(9)}.")
+
+    l3 = case.level(3, "Interference", "Amplitudes can be negative and cancel out.")
+    a0 = run(circ, N_Q, 12)[0]
+    l3.q("L3Q1", f"After the full circuit, what is the amplitude of index {d['amp_probe']}? (4 dp, keep the sign)",
+         lambda c: round(float(final[c['amp_probe']]), 4), tolerance=0.00006,
+         example=f"after step 12 the amplitude of index 0 is {a0:.4f}.")
+
+    l4 = case.level(4, "Measurement", "Measure the finished circuit.")
+    qp = d["qubit_probe"]
+    l4.q("L4Q1", f"What is the probability that qubit {qp} reads 1? (4 dp)",
+         lambda c: round(float(probs[(np.arange(2 ** N_Q) >> qp) & 1 == 1].sum()), 4), tolerance=0.00006,
+         example=f"the probability that qubit {(qp + 1) % N_Q} reads 1 is "
+                 f"{probs[(np.arange(2 ** N_Q) >> ((qp + 1) % N_Q)) & 1 == 1].sum():.4f}.")
+    l4.q("L4Q2", "Which basis index is the most likely outcome?", lambda c: int(np.argmax(probs)))
+
+    l5 = case.level(5, "Grover's search",
+                    f"Grover sheet: {G_Q} qubits ({2 ** G_Q:,} amplitudes). Start with H on every qubit of index 0, "
+                    "then repeat the listed iteration r times. Success = total probability of the marked indices.")
+    l5.q("L5Q1", "What is the success probability after r = 5 iterations? (4 dp)",
+         lambda c: round(grov[5], 4), tolerance=0.00006,
+         example=f"after r = 0 it is {G_MARKED}/{2 ** G_Q:,} = {grov[0]:.4f}; after r = 1 it is {grov[1]:.4f}.")
+    best = int(np.argmax(grov[1:]) + 1)
+    l5.q("L5Q2", f"Which r between 1 and {G_MAX_R} gives the highest success probability?", lambda c: best)
+
+    b = case.level(99, "Overshoot", "Too much of a good thing.", bonus=True, points=50)
+    l = next(rr for rr in range(best + 1, G_MAX_R + 1) if grov[rr] < 0.01)
+    b.q("B1", "What is the first r after that peak where the success probability falls below 0.01?", lambda c: l)
+    return case
+
+
+def complexity_report() -> ComplexityReport:
+    N, gates = 2 ** G_Q, len(grover_iteration_gates(G_Q))
+    rep = ComplexityReport().add(
+        Approach("gate-by-gate, column per gate", formula_cells=G_MAX_R * gates * N,
+                 ops=G_MAX_R * gates * N * 4),
+        Approach("gate-by-gate REDUCE LAMBDA", formula_cells=1, array_elements=N,
+                 ops=G_MAX_R * gates * N * 4, notes="a good generic simulator - still ~1 min recalc"),
+        Approach("reflect about mean (REDUCE)", formula_cells=G_MAX_R, array_elements=N,
+                 ops=G_MAX_R * N * 3),
+        Approach("closed form sin²((2r+1)θ)", formula_cells=G_MAX_R, ops=G_MAX_R * 5),
+    )
+    assert_forces_approach(rep, must_fail=["gate-by-gate, column per gate", "gate-by-gate REDUCE LAMBDA"],
+                           must_pass=["reflect about mean (REDUCE)", "closed form sin²((2r+1)θ)"])
+    return rep
+
+
+# ---- workbook -------------------------------------------------------------------------
+GATE_FILL = {"H": "5B9BD5", "X": "E06666", "Z": "6AA84F", "RY": "E69138", "SWAP": "8E7CC3"}
+
+
+def draw_circuit(ws, circ, top=4, left=3):
+    canvas = GridCanvas(ws, N_Q, len(circ), top=top, left=left, cell_size=4.2, rulers=None, gridlines=False)
+    wire = Font(name="Calibri", size=14, color="808080")
+    for q in range(N_Q):
+        lab = ws.cell(top + q, left - 1, f"q{q}")
+        lab.font = Font(bold=True); lab.alignment = Alignment(horizontal="right", vertical="center")
+        for s in range(len(circ)):
+            cell = canvas.cell(q, s); cell.value = "─"; cell.font = wire
+    for s, g in enumerate(circ):
+        ws.cell(top - 1, left + s, s + 1).font = Font(size=8, color="7F7F7F")
+        ws.cell(top - 1, left + s).alignment = Alignment(horizontal="center")
+        t, c = g["target"], g.get("control")
+        if g["gate"] in TWO_Q:
+            for q in range(min(t, c) + 1, max(t, c)):
+                canvas.paint(q, s, icon="┼", font_colour="404040", size=14)
+            if g["gate"] == "SWAP":
+                canvas.paint(t, s, GATE_FILL["SWAP"], "✕", "FFFFFF", bold=True)
+                canvas.paint(c, s, GATE_FILL["SWAP"], "✕", "FFFFFF", bold=True)
+            else:
+                canvas.paint(c, s, icon="●", font_colour="000000", size=14)
+                canvas.paint(t, s, icon="⊕" if g["gate"] == "CNOT" else "●", font_colour="000000", size=16)
+        else:
+            label = g["gate"] if g["gate"] != "RY" else f"RY"
+            canvas.paint(t, s, GATE_FILL[g["gate"]], label, "FFFFFF", bold=True)
+    return canvas
+
+
+def build(seed: int = 3, outdir: str | Path = "out/qubit_quarry"):
+    case = make_case(seed)
+    d = case.ctx.data
+    b = CaseBuilder(case)
+
+    ws = b.data_sheet("Circuit", gridlines=False, tab_colour="5B9BD5")
+    ws.cell(1, 2, "Circuit diagram (time flows left → right; step numbers on top)").font = Font(bold=True, size=13)
+    canvas = draw_circuit(ws, d["circuit"])
+    lg = Legend().add("Hadamard", "H", "5B9BD5").add("Pauli-X (NOT)", "X", "E06666").add("Pauli-Z", "Z", "6AA84F") \
+        .add("RY(θ) rotation", "RY", "E69138").add("SWAP", "✕", "8E7CC3").add("CNOT: ● control, ⊕ target", "⊕") \
+        .add("CZ: ● on both qubits", "●")
+    side = 3 + len(d["circuit"]) + 1          # first column right of the diagram
+    canvas.legend(lg, top=3, left=side, label_width=26)
+    sheets.set_widths(ws, {side + 3: 7, side + 4: 7, side + 5: 8, side + 6: 8, side + 7: 7})
+    sheets.write_table(ws, 3, side + 3, ["Step", "Gate", "Target", "Control", "Angle"],
+                       [(g["step"], g["gate"], g["target"], g.get("control"), g.get("angle")) for g in d["circuit"]],
+                       name="Circuit")
+
+    gw = b.data_sheet("Grover", tab_colour="7030A0")
+    sheets.set_widths(gw, {1: 2, 2: 10, 3: 12, 4: 40, 6: 12})
+    gw.cell(1, 2, f"Grover search on {G_Q} qubits").font = Font(bold=True, size=13)
+    rows = [(1, "ORACLE", "-", "negate the marked indices"),
+            (2, "H", "q0 … q15", "one H on each qubit, q0 first"),
+            (3, "X", "q0 … q15", "one X on each qubit"),
+            (4, "MCZ", "all", "negate index 65535"),
+            (5, "X", "q0 … q15", "one X on each qubit"),
+            (6, "H", "q0 … q15", "one H on each qubit")]
+    sheets.write_table(gw, 3, 2, ["Order", "Gate", "Qubits", "Note"], rows, name="GroverIteration")
+    sheets.write_table(gw, 3, 6, ["Marked"], [(m,) for m in d["marked"]], name="Marked")
+    return b, b.save(Path(outdir) / "qubit_quarry.xlsx")
+
+
+if __name__ == "__main__":
+    from excelcase import render, validate
+    print(complexity_report().table(), "\n")
+    seed = int(sys.argv[1]) if len(sys.argv) > 1 else 3
+    builder, paths = build(seed)
+    print(validate.full_check(builder, paths, make_case=make_case, formulas=False))
+    out = Path(paths["player"]).parent
+    render.render_sheet(paths["player"], out / "circuit.png", sheet="Circuit", cell_range="A1:BC20", scale=2)
+    render.render_sheet(paths["player"], out / "case.png", sheet="Case", cell_range="A1:K60", scale=1.3)
+    print({k: v["answer"] for k, v in builder.case.answer_key().items()})

@@ -118,3 +118,61 @@ def test_treasure_example(tmp_path):
     b, paths = treasure_map.build(5, tmp_path)
     rep = validate.full_check(b, paths, make_case=treasure_map.make_case, formulas=False)
     assert rep.ok, str(rep)
+
+
+# ---- Qubit Quarry: three independent routes must agree ------------------------------
+def _kron_apply(state, g, n):
+    """Independent textbook implementation: full 2^n x 2^n operator via Kronecker products."""
+    import numpy as np
+    import qubit_quarry as qq
+    I = np.eye(2)
+    if g["gate"] in ("H", "X", "Z", "RY"):
+        a, b, c, d = qq.matrix(g["gate"], g.get("angle"))
+        M = np.array([[a, b], [c, d]])
+        op = np.array([[1.0]])
+        for q in reversed(range(n)):          # qubit 0 = least significant = rightmost factor
+            op = np.kron(op, M if q == g["target"] else I)
+        return op @ state
+    # permutation / phase gates: build from basis action
+    N = 2 ** n
+    op = np.zeros((N, N))
+    t, c = g["target"], g["control"]
+    for i in range(N):
+        bt, bc = (i >> t) & 1, (i >> c) & 1
+        if g["gate"] == "CNOT":
+            op[i ^ (bc << t), i] = 1
+        elif g["gate"] == "CZ":
+            op[i, i] = -1 if bt and bc else 1
+        elif g["gate"] == "SWAP":
+            op[i ^ ((bt ^ bc) << t) ^ ((bt ^ bc) << c), i] = 1
+    return op @ state
+
+
+def test_quantum_simulator_matches_kron():
+    import numpy as np
+    import qubit_quarry as qq
+    circ = qq.generate(3)["circuit"]
+    s1 = np.zeros(32); s1[0] = 1
+    s2 = s1.copy()
+    for g in circ:
+        s1 = qq.apply(s1, g)
+        s2 = _kron_apply(s2, g, qq.N_Q)
+    assert np.allclose(s1, s2)
+    assert abs(np.sum(s1 ** 2) - 1) < 1e-9          # unitary: probabilities sum to 1
+
+
+def test_grover_insight_equals_gate_simulation():
+    import qubit_quarry as qq
+    n, marked, r = 6, [5, 17, 40], 12
+    slow = qq.grover_gate_by_gate(n, marked, r)
+    fast = qq.grover_reflection(n, marked, r)
+    closed = [qq.grover_closed_form(n, len(marked), k) for k in range(r + 1)]
+    assert all(abs(a - b) < 1e-9 and abs(a - c) < 1e-9 for a, b, c in zip(slow, fast, closed))
+
+
+def test_qubit_quarry_example(tmp_path):
+    import qubit_quarry as qq
+    qq.complexity_report()
+    b, paths = qq.build(4, tmp_path)
+    rep = validate.full_check(b, paths, make_case=qq.make_case, formulas=False)
+    assert rep.ok, str(rep)

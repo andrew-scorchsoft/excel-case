@@ -13,6 +13,7 @@ See [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md) for the market research and the d
 pip install -r requirements.txt
 python examples/treasure_map.py     # visual map case  -> out/treasure_map/
 python examples/vector_vault.py     # complexity-forcing vector-search case -> out/vector_vault/
+python examples/qubit_quarry.py     # quantum-circuit + Grover case (insight beats brute force) -> out/qubit_quarry/
 python -m pytest -q
 ```
 
