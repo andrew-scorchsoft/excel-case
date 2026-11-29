@@ -105,7 +105,7 @@ def test_grid_and_render(tmp_path):
 
 
 def test_complexity_assertion():
-    rep = ComplexityReport().add(Approach("slow", formula_cells=10**8), Approach("fast", formula_cells=10))
+    rep = ComplexityReport().add(Approach("slow", formula_cells=10**11), Approach("fast", formula_cells=10))
     assert_forces_approach(rep, ["slow"], ["fast"])
     with pytest.raises(AssertionError):
         assert_forces_approach(rep, ["fast"], [])

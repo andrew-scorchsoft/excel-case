@@ -260,7 +260,8 @@ def make_case(seed: int = 21) -> Case:
             "Pixel: U = ROUND(F·X1/D, 0) + CX;  V = CY − ROUND(F·Y2/D, 0). A crystal is visible only if "
             "NEAR ≤ D ≤ FAR and the pixel lies on the screen (1 ≤ U ≤ W, 1 ≤ V ≤ H). Constants are on the Viewport sheet.",
             "Fill the yellow U, V and Vis (1/0) columns on the Crystals sheet; the Viewport lights up by itself.",
-            "Lookout key = (fastest cost to A) × (fastest cost to B) × (fastest cost to C). For each lookout: "
+            "Lookout key = (fastest cost to A) × (fastest cost to B) × (fastest cost to C). The Journal's "
+            "surveyor's tally (each cost MOD 5) lets you check each route on its own. For each lookout: "
             "yaw = MOD(key + its bearing, 360) and pitch = 5 + MOD(key + its tilt, 21). Bearings and tilts are in the Journal.",
         ])
     case.ctx.data.update(d)
@@ -489,6 +490,9 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
                         for p in d["passages"]], name="Passages")
     sheets.write_table(jn, 2, 12, ["Lookout", "Bearing", "Tilt"],
                        [(n, corr, tilt) for n, corr, tilt in zip("ABC", d["corrections"], d["tilts"])], name="Lookouts")
+    jn.cell(10, 12, "Surveyor's tally (checkpoint)").font = Font(bold=True)
+    jn.cell(11, 12, "Each fastest route cost MOD 5 (A, B, C):")
+    jn.cell(11, 15, ", ".join(str(c % 5) for c in d["costs"]))
     jn.cell(8, 12, "Vault key").font = Font(bold=True)
     jn.cell(8, 13, "-".join(map(str, d["vault_key"])))
 

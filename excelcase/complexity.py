@@ -77,9 +77,16 @@ class ComplexityReport:
         return "\n".join(lines)
 
 
-def assert_forces_approach(report: ComplexityReport, must_fail: list[str], must_pass: list[str]) -> None:
+TIME_BOX = Budget(max_formula_cells=EXCEL_LIMITS["cells_per_sheet"], max_array_elements=10 ** 12,
+                  max_recalc_seconds=1800, max_manual_actions=1000)   # "impossible within the 30-minute case"
+
+
+def assert_forces_approach(report: ComplexityReport, must_fail: list[str], must_pass: list[str],
+                           fail_budget: Budget = TIME_BOX) -> None:
+    """must_fail approaches must be infeasible even under the generous TIME_BOX budget (panel: 'slow' is not
+    'impossible'); must_pass approaches must fit the normal budget."""
     by = {a.name: a for a in report.approaches}
-    bad = [n for n in must_fail if by[n].feasible(report.budget)]
+    bad = [n for n in must_fail if by[n].feasible(fail_budget)]
     bad += [n for n in must_pass if not by[n].feasible(report.budget)]
     if bad:
         raise AssertionError(f"complexity design not enforced for {bad}\n{report.table()}")

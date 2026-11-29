@@ -230,7 +230,9 @@ def make_case(seed: int = 11, **kw) -> Case:
 
 def complexity_report() -> ComplexityReport:
     rep = ComplexityReport().add(
-        knn_bruteforce_cells(N_DOCS, N_QUERIES, DIMS),
+        # slow-but-possible within the time box (panel round 4), and *also* exact search, not MUSE's answer
+        dataclasses.replace(knn_bruteforce_cells(N_DOCS, N_QUERIES, DIMS), matches_definition=False,
+                            notes="exact != indexed search"),
         # one giant MMULT fits the budget, but it finds the *exact* nearest artifact while
         # the case defines the engine's indexed answer, so it scores wrong on some queries
         dataclasses.replace(knn_bruteforce_array(N_DOCS, N_QUERIES, DIMS), matches_definition=False,

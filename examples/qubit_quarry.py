@@ -6,7 +6,7 @@ Why it's hard to crack:
   state-vector simulator built from BITAND/BITXOR/MAKEARRAY/REDUCE.
 * The concepts are unfamiliar: amplitudes can be negative and cancel
   (interference), and probability = amplitude².
-* The final level (Grover's search on 16 qubits = 65,536 amplitudes, up to 200
+* The final level (Grover's search on 20 qubits = 1,048,576 amplitudes, up to 300
   iterations) is far too big to run gate by gate. Two insights crack it:
     1. the "diffuser" gate sequence H·X·MCZ·X·H just reflects every amplitude
        about the mean (a -> 2*mean - a, up to a global sign);
@@ -29,12 +29,13 @@ from openpyxl.styles import Alignment, Font
 
 from excelcase import Case, CaseBuilder, ComplexityReport, GridCanvas, Legend, assert_forces_approach
 from excelcase import generators as gen, sheets
-from excelcase.complexity import Approach
+from excelcase.complexity import Approach, Budget
 from excelcase.styles import fill
 
 N_Q, STEPS, PRELUDE = 5, 36, 8
-G_Q, G_MARKED, G_MAX_R = 16, 5, 200
-G_D = 12          # BERTHA's amplifier only reaches qubits q0..q11 (panel fix: makes the textbook formula wrong)
+G_Q, G_MARKED, G_MAX_R = 20, 5, 300
+G_D = 16          # in-world: q16..q19 pick one of 16 drill heads; the amplifier works inside a head only
+NB = 2 ** (G_Q - G_D)
 TWO_Q = {"CNOT", "CZ", "SWAP"}
 S2 = 1 / math.sqrt(2)
 
@@ -195,7 +196,7 @@ def make_case(seed: int = 3) -> Case:
     # probe a clearly non-zero amplitude, preferring a negative one (sign errors are the classic slip)
     cands = [i for i in range(2 ** N_Q) if final[i] < -0.05] or [i for i in range(2 ** N_Q) if abs(final[i]) > 0.05]
     d["amp_probe"] = cands[d["amp_probe"] % len(cands)]
-    case = Case(title="Qubit Quarry", tagline="Five qubits, one circuit, and a needle in 65,536 haystacks.",
+    case = Case(title="Qubit Quarry", tagline="Five qubits, one circuit, and a needle in a million haystacks.",
                 seed=seed, author="excelcase demo",
                 hook="BERTHA-Q, the world's first quantum mining drill, crashed mid-shift. Nobody knows "
                      "where she was about to dig, and she was about to dig.",
@@ -209,7 +210,7 @@ def make_case(seed: int = 3) -> Case:
                        "magic (and the bugs) live."),
                 mission=["Rebuild BERTHA's 5-qubit program step by step, following the gate rules exactly.",
                          "Report what her state looks like at the checkpoints asked for: indices, amplitudes, probabilities.",
-                         "Then crack her 16-qubit dig plan: work out how likely she is to hit a gem seam after r "
+                         "Then crack her 20-qubit dig plan: work out how likely she is to hit a gem seam after r "
                          "'amplify' rounds, and the best moment to dig."],
                 epilogue=("BERTHA-Q powers down with a contented beep. In her logs, one line stands out: "
                           "'NEXT JOB: The Hollow Mountain. Crystal survey requested by S. Cove.'"),
@@ -271,14 +272,16 @@ def make_case(seed: int = 3) -> Case:
     a0 = run(circ, N_Q, 12)[0]
     l3.q("L3Q1", f"After the full circuit, what is the amplitude of index {d['amp_probe']}? (4 dp, keep the sign)",
          lambda c: round(float(final[c['amp_probe']]), 4), tolerance=0.00006,
-         example=f"checkpoints for index 0: {a0:+.4f} after step 12, {run(circ, N_Q, 24)[0]:+.4f} after step 24 "
-                 f"and {final[0]:+.4f} after step 36.",
+         example=(lambda cp: f"checkpoints for index {cp}: {run(circ, N_Q, 12)[cp]:+.4f} after step 12, "
+                             f"{run(circ, N_Q, 24)[cp]:+.4f} after step 24 and {final[cp]:+.4f} after step 36.")(
+             next((i for i in range(2 ** N_Q) if i != d["amp_probe"] and min(abs(run(circ, N_Q, 12)[i]),
+                   abs(run(circ, N_Q, 24)[i]), abs(final[i])) > 0.05), 0)),
          explanation=lambda c: (f"Run all {STEPS} steps and read index {c['amp_probe']}: {final[c['amp_probe']]:+.6f}. "
                                 "A sign error in Z, CZ or RY shows up here first (column 36 of State trace)."))
 
     l4 = case.level(4, "Measurement", "Turn the final amplitudes into probabilities.",
                     story_beat="Square every amplitude and you get BERTHA's odds. Reading them correctly is the job.",
-                    breadcrumb="The program was only the warm-up. Under it, the real dig plan: 16 qubits, 65,536 seams, 5 of them gems.")
+                    breadcrumb="The program was only the warm-up. Under it, the real dig plan: 20 qubits, 1,048,576 seams, 5 of them gems.")
     qp = d["qubit_probe"]
     l4.q("L4Q1", f"What is the probability that qubit {qp} reads 1? (4 dp)",
          lambda c: round(float(probs[(np.arange(2 ** N_Q) >> qp) & 1 == 1].sum()), 4), tolerance=0.00006,
@@ -298,23 +301,28 @@ def make_case(seed: int = 3) -> Case:
 
     l5 = case.level(5, "Grover's search",
                     f"Grover sheet: {G_Q} qubits ({2 ** G_Q:,} amplitudes). Start with H on every qubit of index 0, "
-                    "then repeat the listed round r times. Note: BERTHA's amplifier (the H/X/MCZ part of a round) "
-                    f"only reaches qubits q0–q{G_D - 1}. Success = total probability of the marked (gem) indices.",
+                    "then repeat the listed round r times. BERTHA has 16 drill heads: qubits "
+                    f"q{G_D}–q{G_Q - 1} say which head a seam belongs to, and her amplifier (the H/X/MCZ part of a "
+                    f"round) works inside a head, on qubits q0–q{G_D - 1} only. Success = total probability of the "
+                    "marked (gem) indices.",
                     story_beat="Each 'amplify' round nudges probability from rock towards gems. Too few and BERTHA "
                                "digs rubble. Too many and the gems fade back into rock.")
-    l5.q("L5Q1", "What is the success probability after r = 5 iterations? (4 dp)",
-         lambda c: round(grov[5], 4), tolerance=0.00006,
-         example=f"after r = 0 it is {G_MARKED}/{2 ** G_Q:,} = {grov[0]:.4f}; after r = 1 it is {grov[1]:.6f}.",
-         explanation=("Running it gate by gate (about 50 gates on 65,536 amplitudes per round) is too slow. Insight: "
+    RQ = max(range(5, 60), key=lambda k: abs(grov[k] - textbook[k]))      # where the textbook answer is most wrong
+    l5.q("L5Q1", f"What is the success probability after r = {RQ} rounds? (4 dp)",
+         lambda c: round(grov[RQ], 4), tolerance=0.00006,
+         example=f"after r = 0 it is {G_MARKED}/{2 ** G_Q:,} = {grov[0]:.7f}; after r = 1 it is {grov[1]:.7f}; after r = 10 it is {grov[10]:.4f}.",
+         explanation=(f"Running it gate by gate (about {4 * G_D + 2} gates on {2 ** G_Q:,} amplitudes per round, for hundreds of rounds) "
+                      "takes longer than the whole case. Insight: "
                       f"the amplifier acting on q0–q{G_D - 1} is H·X·MCZ·X·H, which maps every amplitude a → 2·mean − a "
-                      f"*within its block* of {2 ** G_D:,} indices sharing the same q{G_D}–q{G_Q - 1} (up to a global "
-                      "sign). So each block is an independent small Grover search: P(r) = Σ over blocks (1/16)·"
-                      "sin²((2r+1)·asin(√(gems in block / 4096))). The textbook sin²((2r+1)·asin(√(5/65536))) is wrong here."),
-         solution_formula="(3*SIN((2*5+1)*ASIN(SQRT(1/4096)))^2 + SIN((2*5+1)*ASIN(SQRT(2/4096)))^2)/16",
-         misreadings={"textbook formula (amplifier on all 16 qubits)": lambda c: round(textbook[5], 4)})
+                      f"*within its drill head* (block) of {2 ** G_D:,} indices sharing the same q{G_D}–q{G_Q - 1} (up to a "
+                      f"global sign). So each head is an independent Grover search: P(r) = Σ over heads (1/{NB})·"
+                      f"sin²((2r+1)·asin(√(gems in head / {2 ** G_D}))). The textbook sin²((2r+1)·asin(√(5/{2 ** G_Q}))) is wrong here."),
+         solution_formula=f"(3*SIN((2*R+1)*ASIN(SQRT(1/{2 ** G_D})))^2 + SIN((2*R+1)*ASIN(SQRT(2/{2 ** G_D})))^2)/{NB}",
+         misreadings={"textbook formula (amplifier on all qubits)": lambda c: round(textbook[RQ], 4)})
     best = int(np.argmax(grov[1:]) + 1)
     l5.q("L5Q2", f"Which r between 1 and {G_MAX_R} gives the highest success probability?", lambda c: best,
-         explanation=lambda c: (f"The blocks with one gem peak near r ≈ 50 and the block with two gems near r ≈ 35. "
+         explanation=lambda c: (f"Heads with one gem peak near r ≈ {round(math.pi / (4 * math.asin(math.sqrt(1 / 2 ** G_D))) - .5)} and the head with "
+                                f"two gems near r ≈ {round(math.pi / (4 * math.asin(math.sqrt(2 / 2 ** G_D))) - .5)}. "
                                 f"Their sum peaks at r = {best} (P = {grov[best]:.6f}). The Grover curve sheet charts "
                                 f"every r, next to the textbook curve that peaks at r = {int(np.argmax(textbook[1:]) + 1)}."),
          misreadings={"textbook formula": lambda c: int(np.argmax(textbook[1:]) + 1)})
@@ -353,10 +361,13 @@ def make_case(seed: int = 3) -> Case:
             "The prelude is classical so L1 is quick, but it still checks the bit-ordering convention before amplitudes appear.",
             "L3 deliberately asks for a *negative* amplitude: sign errors are the most common bug.",
             "Panel review found the textbook closed form solved L5 from memory (domain knowledge, not spreadsheet skill). "
-            "Fix: the amplifier reaches only 12 of 16 qubits, so the reflection happens within 16 blocks and one block "
+            "Fix: the amplifier reaches only 16 of 20 qubits (in-world: it works inside one of 16 drill heads), so the reflection happens within 16 blocks and one block "
             "holds two gems. The textbook answer is now wrong by definition (checked by the wrong-answer map), while "
             "the 'reflect about the mean' insight still works, per block.",
-            "Grover is sized (65,536 amplitudes × 200 rounds × about 50 gates) so gate-by-gate needs about 2.6 billion "
+            "Panel round 4: 'impossible' now means longer than the 30-minute case. At 2^20 amplitudes × about 66 gates × "
+            "hundreds of rounds, gate-by-gate needs tens of billions of operations (beyond the time box), while the per-block "
+            "reflection needs about 6×10^8 and the closed form a few hundred. "
+            "(Earlier sizing was 65,536 amplitudes × 200 rounds × about 50 gates, so gate-by-gate needed about 2.6 billion "
             "operations and fails, while the insight needs about 40 million or 1,000. The ComplexityReport in code checks this.",
         ],
         "Traps & alternative routes": [
@@ -375,7 +386,8 @@ def make_case(seed: int = 3) -> Case:
 
 def complexity_report() -> ComplexityReport:
     N, gates = 2 ** G_Q, len(grover_iteration_gates(G_Q, G_D))
-    rep = ComplexityReport().add(
+    # a one-off ~1 minute recalc is acceptable inside a 30-minute case, so the pass budget is 2 minutes
+    rep = ComplexityReport(budget=Budget(max_recalc_seconds=120)).add(
         Approach("gate-by-gate, column per gate", formula_cells=G_MAX_R * gates * N,
                  ops=G_MAX_R * gates * N * 4),
         Approach("gate-by-gate REDUCE LAMBDA", formula_cells=1, array_elements=N,
@@ -442,11 +454,11 @@ def build(seed: int = 3, outdir: str | Path = "out/qubit_quarry"):
     sheets.set_widths(gw, {1: 2, 2: 10, 3: 12, 4: 40, 6: 12})
     gw.cell(1, 2, f"Grover search on {G_Q} qubits").font = Font(bold=True, size=13)
     rows = [(1, "ORACLE", "-", "negate the marked indices"),
-            (2, "H", "q0 … q11", "one H on each of q0–q11 (the amplifier can't reach q12–q15)"),
-            (3, "X", "q0 … q11", "one X on each of q0–q11"),
-            (4, "MCZ", "q0 … q11", "negate every index whose bits 0–11 are all 1"),
-            (5, "X", "q0 … q11", "one X on each of q0–q11"),
-            (6, "H", "q0 … q11", "one H on each of q0–q11")]
+            (2, "H", f"q0 … q{G_D - 1}", f"one H on each of q0–q{G_D - 1} (the amplifier can't reach q{G_D}–q{G_Q - 1}, the drill-head selector)"),
+            (3, "X", f"q0 … q{G_D - 1}", f"one X on each of q0–q{G_D - 1}"),
+            (4, "MCZ", f"q0 … q{G_D - 1}", f"negate every index whose bits 0–{G_D - 1} are all 1"),
+            (5, "X", f"q0 … q{G_D - 1}", f"one X on each of q0–q{G_D - 1}"),
+            (6, "H", f"q0 … q{G_D - 1}", f"one H on each of q0–q{G_D - 1}")]
     sheets.write_table(gw, 3, 2, ["Order", "Gate", "Qubits", "Note"], rows, name="GroverIteration")
     sheets.write_table(gw, 3, 6, ["Marked"], [(m,) for m in d["marked"]], name="Marked")
     @b.solution

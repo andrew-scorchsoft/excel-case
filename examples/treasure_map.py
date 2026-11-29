@@ -140,7 +140,8 @@ def make_case(seed: int = 7) -> Case:
                  "Find the quickest way to the castle on foot."],
         rules=["Map coordinates use the rulers: columns A..AD, rows 1..30 (e.g. C7).",
                "N is up, S is down, E is right, W is left.",
-               "A move that would leave the map stops at the edge (the step still counts as taken).",
+               "A move that would leave the map stops at the edge. Each blocked step still counts as taken and still "
+               "costs the energy of the square you're standing on (Level 3).",
                "Icon squares count as their own terrain code '*' with movement cost 1."],
         epilogue=("The castle is empty, but warm. On the library table lies a second chart, of a mountain riddled "
                   "with tunnels, and three words underlined: LOOK UP, LOOKOUT. "

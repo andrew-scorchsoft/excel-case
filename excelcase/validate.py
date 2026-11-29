@@ -165,6 +165,18 @@ def validate_case(case: Case) -> Report:
         if q.points >= 0.05 * total_pts and space is not None and space < 50:
             rep.add("error", "guessable", f"{q.id} ({q.points} pts, {100 * q.points / total_pts:.0f}%) has only "
                     f"~{space} plausible answers; ask for a checksum/aggregate, or declare answer_space≥50 if wrong")
+    # Excel precision: numbers players must type or receive must fit 15 significant digits
+    import re as _re
+    texts = [case.story, *case.rules, *(q.prompt for q in case.questions),
+             *(q.example or "" for q in case.questions), *(lv.description for lv in case.levels)]
+    for t in texts:
+        for m in _re.findall(r"\d[\d,]{15,}", t or ""):
+            digits = m.replace(",", "")
+            if len(digits.lstrip("0")) > 15:
+                rep.add("error", "excel-precision", f"number {m} has more than 15 significant digits; Excel can't hold it exactly")
+    for qid, a in key_ans.items():
+        if isinstance(a, (int, float)) and not isinstance(a, bool) and abs(a) >= 1e15:
+            rep.add("error", "excel-precision", f"{qid} answer {a} is ≥ 10^15; Excel can't hold it exactly")
     # wrong-answer map: plausible mistakes must give distinct, wrong answers
     for q in case.questions:
         if not q.misreadings or q.id not in key_ans:

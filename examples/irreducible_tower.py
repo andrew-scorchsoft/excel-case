@@ -28,7 +28,7 @@ W = 63                         # tower width (cells per floor), wraps around
 STAIR_FLOORS = 100
 CROWN_W = 15
 BIG_TRAFFIC = 10 ** 12
-BIG_CROWN = 10 ** 15
+BIG_CROWN = 10 ** 14          # 15 digits: Excel keeps only 15 significant digits (panel catch)
 MYSTERY_RULES = [18, 22, 26, 41, 45, 54, 57, 60, 62, 73, 75, 86, 89, 101, 105, 106, 110, 122, 124, 126,
                  129, 131, 135, 137, 146, 147, 149, 150, 153, 161, 165, 169, 182, 193, 195, 225]
 LIT = {"stairs": "FFC000", "plaque": "A9D18E", "traffic": "5B9BD5", "lift": "FF66CC", "crown": "B4A7D6"}
@@ -202,7 +202,7 @@ def make_case(seed: int = 30) -> Case:
                     breadcrumb="Past the traffic, a glass lift climbs a wall covered in triangles inside triangles.")
     total = sum(t0) * (10 ** 6 + 1)
     l4.q("L4Q1", "How many lights are on in total across floors 0 to 1,000,000?", lambda c: total,
-         example=f"floor 0 has {sum(t0)} lights on; across floors 0–10 there are {sum(map(sum, run(t0, 184, 10)))}.",
+         example=f"floor 0's checksum is {checksum(t0)} and floor 3's is {checksum(run(t0, 184, 3)[-1])}.",
          explanation=("Rule 184 conserves cars: a car moves or waits, but never appears or vanishes. Every floor has "
                       f"{sum(t0)} lights, so the total is {sum(t0)} × 1,000,001. That's the first lift."),
          misreadings={"forgot floor 0 (×1,000,000)": lambda c: sum(t0) * 10 ** 6})
@@ -224,24 +224,31 @@ def make_case(seed: int = 30) -> Case:
                     "wraps). Offset x counts cells from that first light (negative = left). The Probes sheet lists "
                     "200 sensors as (floor, offset).", points=220,
                     story_beat="Rule 90 lights a cell when exactly one of its two diagonal neighbours below is lit. "
-                               "The Skyline sheet shows what it draws. You may have seen that triangle before, "
-                               "in a maths class, filled with numbers.",
+                               "The lift engineer left a note, which you can check on your own small builds: "
+                               "\"floor t + 2^k looks like floor t copied twice, once shifted 2^k left and once 2^k "
+                               "right, with any overlap cancelling out\" (for any t and any power of two 2^k).",
                     breadcrumb="At the very top, a crown of 15 lights spins in a ring. It has been spinning for a "
                                "very long time.")
     l5.q("L5Q1", "Add up the sensor IDs of every probe that is lit.", lambda c: sum(lit_ids),
          example="sensor (floor 4, offset 0) is lit and (floor 4, offset 2) is dark. On floor 3, offsets −3, −1, 1 "
                  "and 3 are all lit.",
-         explanation=("Rule 90 from one cell is Pascal's triangle mod 2: cell (t, x) is lit iff t + x is even and "
-                      "C(t, k) is odd for k = (t + x)/2, and by Lucas' theorem that holds iff BITAND(k, t − k) = 0. "
-                      "So it's one formula per probe, and floors up to 2^44 are instant."),
+         explanation=("Apply the engineer's note to the binary digits of the floor: starting from the single light, each "
+                      "1-bit 2^j of t copies the pattern to ±2^j. So cell (t, x) is lit iff x is a sum of ±2^j over "
+                      "t's 1-bits, i.e. t + x is even and k = (t + x)/2 uses only t's 1-bits: BITAND(k, t) = k "
+                      "(equivalently BITAND(k, t − k) = 0). No outside maths is needed: this is the note applied "
+                      "once per bit. (Mathematicians know it as Pascal's triangle mod 2 and Lucas' theorem.)"),
          solution_formula="SUM(FILTER(Probes[ID], ISEVEN(t+x) * (ABS(x)<=t) * (BITAND((t+x)/2, (t-x)/2)=0)))",
          misreadings={"parity check forgotten": lambda c: sum(pid for pid, t, x in pr
                                                               if abs(x) <= t and ((t + x) // 2 & (t - (t + x) // 2)) == 0)})
-    l5.q("L5Q2", f"How many cells are lit on Lift floor {LF:,}?", lambda c: 2 ** bin(LF).count("1"),
-         example="floor 5 (binary 101) has 4 lit cells, and floor 7 (binary 111) has 8.",
-         explanation=lambda c: (f"Count the k with BITAND(k, t − k) = 0. That's 2^(number of 1-bits in t). "
-                                f"{LF:,} has {bin(LF).count('1')} one-bits."),
-         answer_space=60)
+    kk_sum = lambda t: sum((t + x) // 2 for x in range(-t, t + 1, 2) if lucas_lit(t, x)) if t < 4096 else \
+        t * 2 ** (bin(t).count("1") - 1)
+    l5.q("L5Q2", f"On Lift floor {LF:,}, number each lit cell by k = (floor + offset) / 2. Add up k over every lit cell.",
+         lambda c: kk_sum(LF),
+         example=f"floor 6 has lit offsets −6, −2, 2 and 6, so k = 0, 2, 4, 6 and the total is 12. Floor 100's total is {kk_sum(100):,}.",
+         explanation=lambda c: (f"From the engineer's note, each 1-bit 2^j of the floor number contributes ±2^j to the "
+                                f"offset, so the lit k are exactly the sub-masks of t. There are 2^(number of 1-bits), "
+                                f"and each bit is 'on' in half of them, so Σk = t × 2^(ones − 1) = {kk_sum(LF):,}."),
+         misreadings={"Σ offsets instead of k": lambda c: 0, "count of lit cells": lambda c: 2 ** bin(LF).count("1")})
 
     # ---------------- L6: the clockwork crown ----------------
     c0, mu, lam = d["crown0"], d["crown_mu"], d["crown_lam"]
@@ -250,8 +257,7 @@ def make_case(seed: int = 30) -> Case:
                     story_beat="Rule 30 is irreducible, so no formula jumps ahead. But the Crown has only 2^15 possible "
                                "floors. Sooner or later it must repeat one, and from then on it loops forever.",
                     breadcrumb="")
-    l6.q("L6Q1", "After how many floors does the Crown start repeating? Give the length of its cycle (the number "
-                 "of floors in one loop).", lambda c: lam,
+    l6.q("L6Q1", "Eventually the Crown's floors repeat in a loop. How many floors long is one loop?", lambda c: lam,
          example="a toy 4-cell ring 1000 under Rule 30 goes 1000 → 1101 → 0001 → 1011 → … and loops "
                  "after a few floors. Your ring is much longer.",
          explanation=lambda c: (f"Build floors and look up each floor's pattern (as a 15-character string) among "
@@ -260,7 +266,8 @@ def make_case(seed: int = 30) -> Case:
          misreadings={"floor of first repeat instead of cycle length": lambda c: mu + lam})
     CT = d["crown_target"]
     l6.q("L6Q2", f"What is the checksum of Crown floor {CT:,}?", lambda c: checksum(floor_at(c0, 30, CT)),
-         example=f"checkpoint: floor 1,000 has checksum {checksum(floor_at(c0, 30, 1000))}.",
+         example=f"checkpoint: floor 1,000 has checksum {checksum(floor_at(c0, 30, 1000))}. (The target floor has 15 "
+                 "digits, which Excel holds exactly.)",
          explanation=lambda c: (f"Floor {CT:,} = floor {mu} + (({CT:,} − {mu}) MOD {lam}) = floor "
                                 f"{mu + (CT - mu) % lam}, which you already built. Careful: {CT:,} MOD {lam} = "
                                 f"{CT % lam} lands *before* the loop starts, so you can't skip the lead-in."),
@@ -287,7 +294,8 @@ def make_case(seed: int = 30) -> Case:
             "L3: rule inference. Tabulate the 8 neighbourhoods on the old floor against the light above, then build 40 floors.",
             "L4: conservation (every floor has the same number of cars), then free flow (the whole floor shifts by 1): "
             "a rotation by (T − T0) MOD 63.",
-            "L5: recognise Pascal's triangle mod 2 in the Skyline sketch, then Lucas' theorem: lit iff BITAND(k, t−k) = 0.",
+            "L5: use the engineer's doubling note bit by bit: lit cells on floor t are ±2^j combinations of t's 1-bits, "
+            "so lit iff BITAND((t+x)/2, t) = (t+x)/2. That's Lucas' theorem, rediscovered from the note without needing to know it.",
             "L6: cycle detection on a 15-cell ring (Floyd/Brent, or MATCH of TEXTJOIN'd floors), then MOD to fast-forward.",
         ],
         "Why it's designed this way": [
@@ -306,6 +314,13 @@ def make_case(seed: int = 30) -> Case:
             "neighbourhood, wrong rotation direction, forgetting the lead-in before the cycle) each give a distinct, wrong answer.",
         ],
         "Fair difficulty": [
+            "Solvable with no outside knowledge (user brief): every shortcut follows from facts on the sheet. Conservation "
+            "and free flow follow from the stated traffic rule; the Lift's bit rule follows from the engineer's note "
+            "(stated and checkable on small builds); and 'a finite ring must repeat' is stated in the Crown story. "
+            "Knowing Wolfram, Pascal or Lucas helps, but isn't required.",
+            "Panel round 4 fixes: the 16-digit target floor (Excel truncates past 15 digits) is now 15 digits; the "
+            "ambiguous 'start repeating' wording is gone; and examples no longer reveal the laws (the old 25 × 11 total "
+            "and the 4/8 power-of-two hints).",
             "Every rule is on the Case sheet with a worked example (Rule 30 = 00011110). Wrap-around and floor "
             "numbering are stated, and so is the one zone that doesn't wrap.",
             "Each zone has a checkpoint floor computed by real simulation, so a player's 'lift' can be tested against "
