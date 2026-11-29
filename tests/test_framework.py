@@ -386,9 +386,8 @@ def test_future_functions_prefixed():
 # ---- Grid Prix & new validator checks ----------------------------------------------------------
 def test_racing_rules():
     from excelcase.racing import Racer, Track, race
-    rows = ["......", ".Srii.", ".r..r.", ".rrrr.", "......"]
-    t = Track("mini", rows)
-    assert t.n == 10 and t.surface[0] == "S" and sum(t.corner) == 4
+    t = Track("mini", (5, 6), [(1, 1), (1, 4), (3, 4), (3, 1)], patches=[(1, 3, 1, 4, "i")])
+    assert t.n == 10 and t.main_surface[0] == "S" and len(t.main_corners()) == 4
     a = Racer("A", "A", "a", 3, 1, 5)
     res = race(t, [a], ["A"], laps=1)
     speeds = [snap["A"][1] for snap in res.history]
@@ -417,3 +416,16 @@ def test_excel_precision_and_escape_checks():
     case.story = "Reach floor 1,000,000,000,000,675 and read it.\\n\\nThen stop."
     codes = {i.code for i in validate.validate_case(case).issues}
     assert {"excel-precision", "escaped-newline"} <= codes
+
+
+def test_shortcut_routes_and_corners():
+    from excelcase.racing import Racer, Shortcut, Track, race
+    t = Track("fork", (8, 10), [(1, 1), (1, 8), (6, 8), (6, 5), (3, 5), (3, 3), (6, 3), (6, 1)],
+              shortcuts=[Shortcut("A", "Cut", [(6, 5), (6, 3)], "grip 3+", lambda r: r.grip >= 3)])
+    fast, grippy = Racer("F", "F", "f", 3, 1, 1), Racer("G", "G", "g", 3, 1, 3)
+    assert len(t.route(fast)) == t.n and len(t.route(grippy)) == t.n - (t.shortcuts[0].exit - t.shortcuts[0].entry - 1) + 1
+    at_fork = lambda rt: next(s["corner"] for s in rt if s["id"] == str(t.shortcuts[0].entry))
+    # the fork is a corner for whoever's route turns there: here the main loop turns, the shortcut goes straight
+    assert at_fork(t.route(fast)) and not at_fork(t.route(grippy))
+    res = race(t, [fast, grippy], ["F", "G"], laps=2)
+    assert res.lap_length["G"] < res.lap_length["F"]

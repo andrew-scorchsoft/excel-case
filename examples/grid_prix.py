@@ -18,69 +18,61 @@ from openpyxl.chart import LineChart, Reference
 from openpyxl.styles import Alignment, Font
 
 from excelcase import Case, CaseBuilder, GridCanvas, Legend, generators as gen, sheets
-from excelcase.racing import POINTS, Racer, Track, championship, race
+from excelcase.racing import POINTS, Racer, Shortcut, Track, championship, race
 from excelcase.styles import fill
 
 LAPS = 3
 RACERS = [
     Racer("T", "Tank", "🐢", 4, 1, 3, "BigWheels"),
     Racer("B", "Blaze", "🦊", 6, 2, 1),
-    Racer("P", "Pip", "🐧", 5, 1, 2, "Skater"),
+    Racer("P", "Pip", "🐧", 5, 2, 2, "Skater"),
     Racer("Z", "Zip", "🐇", 7, 1, 1),
-    Racer("I", "Inka", "🐙", 5, 2, 4, "Slipstreamer"),
-    Racer("R", "Rex", "🦖", 6, 1, 2, "Rocket"),
+    Racer("I", "Inka", "🐙", 5, 1, 4, "Slipstreamer"),
+    Racer("R", "Rex", "🦖", 6, 1, 3, "Rocket"),
     Racer("K", "Kip", "🦘", 5, 2, 2, "Hopper"),
-    Racer("M", "Moss", "🐻", 5, 2, 3, "BigWheels"),
+    Racer("M", "Moss", "🐻", 6, 1, 3),
 ]
 BY = {r.initial: r for r in RACERS}
-TRACK_ROWS = {
-    "Dune Loop": [
-        "....................",
-        ".Srrrrrsssrrrrrrr...",
-        ".r..............r...",
-        ".r....rrrrrss...r...",
-        ".s....r.....r...r...",
-        ".s....r.....r...r...",
-        ".s....r.....rrrrr...",
-        ".r....r.............",
-        ".rrrrrr.............",
-        "....................",
-    ],
-    "Glacier Ring": [
-        "....................",
-        "..Srriiiiiirrrr.....",
-        "..r...........r.....",
-        "..r...........i.....",
-        "..b...........i.....",
-        "..i...........irr...",
-        "..i.............r...",
-        "..i....rrrriiiiir...",
-        "..r....r............",
-        "..rrrrrr............",
-    ],
-    "Volcano Leap": [
-        "....................",
-        ".Srrrbrrrrrrrrrrr...",
-        ".r..............r...",
-        ".r..............r...",
-        ".L~~~~~~~~~~~~~~j...",
-        ".r..............r...",
-        ".r..............b...",
-        ".r..............r...",
-        ".rrrrrrrrrrrrrrrr...",
-        "....................",
-    ],
+BIG_WHEELS = lambda r: r.ability == "BigWheels"
+# Later tracks have more routes: Dune 1 shortcut, Glacier 2, Volcano 3 + the lava jump.
+TRACKS = [
+    Track("Dune Loop", (14, 26),
+          [(2, 4), (2, 21), (11, 21), (11, 15), (6, 15), (6, 10), (11, 10), (11, 4)],
+          shortcuts=[Shortcut("A", "Dune Cut", [(11, 15), (11, 10)], "Big Wheels only (deep sand)", BIG_WHEELS, surface="s")],
+          patches=[(2, 9, 2, 12, "s"), (5, 21, 7, 21, "s"), (8, 4, 9, 4, "s")], theme="desert"),
+    Track("Glacier Ring", (15, 26),
+          [(2, 3), (2, 10), (6, 10), (6, 15), (2, 15), (2, 22), (12, 22), (12, 17), (9, 17), (9, 8), (12, 8), (12, 3)],
+          shortcuts=[Shortcut("A", "Ice Bridge", [(2, 10), (2, 15)], "Skaters only (sheer ice)",
+                              lambda r: r.ability == "Skater", surface="i"),
+                     Shortcut("B", "Snow Tunnel", [(12, 17), (12, 8)], "grip 3 or more (tight walls)", lambda r: r.grip >= 3)],
+          patches=[(6, 11, 6, 14, "i"), (4, 22, 8, 22, "i"), (9, 10, 9, 14, "i"), (12, 20, 12, 20, "b"), (7, 3, 7, 3, "b")],
+          theme="glacier"),
+    Track("Volcano Leap", (15, 26),
+          [(3, 2), (3, 8), (6, 8), (6, 12), (3, 12), (3, 24), (6, 24), (6, 20), (10, 20), (10, 24), (13, 24), (13, 17),
+           (9, 17), (9, 11), (13, 11), (13, 2)],
+          shortcuts=[Shortcut("A", "Cinder Path", [(3, 8), (3, 12)], "Big Wheels only (loose cinders)", BIG_WHEELS, surface="s"),
+                     Shortcut("B", "Boost Alley", [(3, 15), (1, 15), (1, 22), (3, 22)], "Rockets only (longer, but boosted)",
+                              lambda r: r.ability == "Rocket"),
+                     Shortcut("C", "Magma Tunnel", [(6, 24), (10, 24)], "top speed 5 or less (low roof)", lambda r: r.top <= 5)],
+          patches=[(1, 17, 1, 17, "b"), (1, 20, 1, 20, "b"), (3, 4, 3, 4, "b"), (13, 5, 13, 8, "s")],
+          ramp=(11, 17), landing=(11, 11), theme="volcano"),
+]
+TILE = {"r": "A6A6A6", "S": "FFFFFF", "s": "F4D58D", "i": "7FB2E0", "b": "FFC000", "j": "C55A11", "L": "C55A11"}
+THEMES = {   # background shades, scenery, water/lava colour
+    "desert": dict(ground=("E9CF95", "E2C483"), decor=["🌵", "🌴", "🪨", "🐪", "🌵"], pool=("5B9BD5", "4A8AC4"), pool_icon="🌴"),
+    "glacier": dict(ground=("F7FAFD", "E9F1F9"), decor=["🌲", "❄", "⛄", "🏔", "🌲"], pool=("1F4E79", "2E5E8C"), pool_icon="🐧"),
+    "volcano": dict(ground=("4E3F3A", "443632"), decor=["🪨", "🔥", "🌋", "🪨", "💨"], pool=("E2470F", "C00000"), pool_icon="🔥"),
 }
-TRACKS = [Track(n, rows) for n, rows in TRACK_ROWS.items()]
-TILE = {"r": "BFBFBF", "S": "FFFFFF", "s": "F4D58D", "i": "BDD7EE", "b": "FFC000", "j": "C55A11", "L": "C55A11",
-        "~": "C00000", ".": "548235"}
-MISTAKES = {   # per track: the mistakes that matter there (the wrong-answer map requires them to change the result)
-    "Dune Loop": {"no slipstream": dict(slipstream=False), "racers move one at a time (not simultaneously)": dict(synchronous=False),
-},
-    "Glacier Ring": {"no slipstream": dict(slipstream=False), "racers move one at a time (not simultaneously)": dict(synchronous=False),
-                     "ice treated like road": dict(ice_rule=False)},
-    "Volcano Leap": {"no slipstream": dict(slipstream=False), "racers move one at a time (not simultaneously)": dict(synchronous=False),
-                     "Kip never jumps": dict(jumps=False), "Rocket ability ignored": dict(rocket=False)},
+POOLS = {"Dune Loop": (7, 11, 10, 14), "Glacier Ring": (3, 11, 5, 14), "Volcano Leap": (10, 12, 12, 16)}
+MISTAKES = {   # per track: the mistakes that matter there (the wrong-answer map requires each to change the result)
+    "Dune Loop": {"no slipstream": dict(slipstream=False), "racers move one at a time": dict(synchronous=False),
+                  "shortcuts ignored": dict(shortcuts=False)},
+    "Glacier Ring": {"no slipstream": dict(slipstream=False), "racers move one at a time": dict(synchronous=False),
+                     "ice treated like road": dict(ice_rule=False), "shortcuts ignored": dict(shortcuts=False),
+                     "corners taken from the main loop even on a shortcut": dict(corners_mine=False)},
+    "Volcano Leap": {"no slipstream": dict(slipstream=False), "racers move one at a time": dict(synchronous=False),
+                     "Kip never jumps": dict(jumps=False), "Rocket ability ignored": dict(rocket=False),
+                     "shortcuts ignored": dict(shortcuts=False)},
 }
 
 
@@ -150,30 +142,36 @@ def make_case(seed: int = 5) -> Case:
                "sandy Dune Loop, the slippery Glacier Ring and the Volcano Leap, where one racer can jump the lava.\n\n"
                "You're the championship's official predictor. Before every race the organisers give you the track, the "
                "racers' stats and the starting grid. Your job is to say exactly how each race finishes, and who lifts "
-               "the trophy. The Tracks sheet shows every track cell by cell (numbers are cell numbers along the "
-               "lap), the Racers sheet has everyone's stats and tricks, and the Grids sheet has the starting orders."),
-        mission=["Read the tracks: find where the corners and special surfaces are.",
+               "the trophy. The Tracks sheet shows every track cell by cell, with signposts at the shortcuts. The "
+               "Track data sheet lists every cell (number, row, column, surface), the Shortcuts sheet says who takes "
+               "each shortcut, the Racers sheet has everyone's stats and tricks, and the Grids sheet has the starting orders."),
+        mission=["Read the tracks: find the corners, the special surfaces and each racer's route (who takes which shortcut).",
                  "Time each racer alone (a time trial) to learn how fast they are on each track.",
                  "Predict the full finishing order of all three races, with every racer on track together.",
                  "Add up the championship points and predict the final standings."],
         rules=[
-            "Time moves in ticks. Each racer has a distance d (cells travelled) and a speed v. In every tick, ALL "
-            "racers decide their new speed from the situation at the START of the tick, then all move at once.",
-            "A racer's cell is d MOD (track length). Cell 0 is the start/finish line. At the start, the racer in grid "
-            "slot 1 has d = 0, slot 2 has d = −1, slot 3 has d = −2, and so on, and everyone has v = 0.",
+            "Time moves in ticks. Each racer has a distance d (cells travelled along their own route) and a speed v. In "
+            "every tick, ALL racers decide their new speed from the situation at the START of the tick, then all move at once.",
+            "Routes: the main loop runs through cells 0, 1, 2, … in order (cell 0 = start/finish). A shortcut leaves the "
+            "main loop at one cell and rejoins it at a later one; its cells are A1, A2, … in driving order. Anyone who "
+            "meets a shortcut's sign (Shortcuts sheet) ALWAYS takes it; everyone else stays on the main loop. So each "
+            "racer has a fixed lap route, and their lap length = the number of cells on it.",
+            "A racer is on cell number (d MOD their lap length) of their own route. At the start, grid slot 1 has d = 0, "
+            "slot 2 has d = −1, slot 3 has d = −2, … (lined up behind the line), and everyone has v = 0.",
             "New speed: v + acceleration, but no more than top speed (+1 if slipstreaming). Then the surface of the "
             "cell you are ON applies: SAND caps it at 2; a CORNER caps it at grip + 1; ICE means your speed doesn't "
             "change at all that tick (no speeding up, no slowing down, even on an icy corner); a BOOST pad sets it "
-            "to top speed + 2. Then you move forward that many cells.",
-            "A corner is any track cell where the track turns (the direction in differs from the direction out).",
-            "Slipstream: if at the start of the tick another racer still racing is 1 or 2 cells ahead of you "
-            "(their d − your d is 1 or 2), your top speed is 1 higher this tick.",
-            "Ramp (Volcano Leap): only a Hopper can use it. If a Hopper's new speed on the ramp cell is 4 or more, "
-            "they jump straight to the landing cell (the far side of the lava) instead of moving normally.",
-            "Abilities: see the Racers sheet. They change exactly one of the rules above.",
-            f"A racer finishes on the first tick their d reaches {LAPS} laps (3 × track length) and then leaves "
-            "the track (no more slipstream from them). Order: earlier tick first; same tick → larger d first; still "
-            "tied → better grid slot first.",
+            "to top speed + 2. Then you move forward that many cells along your route.",
+            "A corner is a cell where YOUR route turns (the direction you come in differs from the direction you leave). "
+            "So the cell where you turn into a shortcut is a corner for you, even if the main loop goes straight there.",
+            "Slipstream: if at the start of the tick another racer who is still racing is on one of the next two cells "
+            "of your route, your top speed is 1 higher this tick.",
+            "Lava ramp (Volcano Leap): if a Hopper's new speed on the ramp cell is 4 or more, they jump straight to the "
+            "landing cell instead of moving normally. Nobody else can jump.",
+            "Abilities: see the Racers sheet. Each changes exactly one rule above.",
+            f"A racer finishes on the first tick their d reaches {LAPS} × their lap length, and then leaves the track (no "
+            "more slipstream from them). Order: earlier tick first; same tick → further past the line first (larger "
+            f"d − {LAPS} × lap length); still tied → better grid slot first.",
             f"Points: {', '.join(map(str, POINTS))} for 1st to 8th. Championship ties: more race wins first, then the "
             "better Volcano Leap finish.",
             "Finishing orders are written as the racers' initials in order, e.g. KTRBZIPM.",
@@ -183,18 +181,27 @@ def make_case(seed: int = 5) -> Case:
     case.ctx.data.update(d)
     order_fmt = "8 initials, e.g. KTRBZIPM"
 
-    l1 = case.level(1, "Track walk", "Find the corners and special surfaces on the Tracks sheet.", points=70,
-                    story_beat="Every good predictor walks the tracks first. Where are the corners? Where is the sand?",
+    l1 = case.level(1, "Track walk", "Find the corners, the special surfaces and every racer's route.", points=70,
+                    story_beat="Every good predictor walks the tracks first. Where are the corners? Where is the sand? "
+                               "And who is allowed through which shortcut?",
                     breadcrumb="Corners cap speed by grip, sand caps everyone. Time to see what that means for each racer.")
-    cs = lambda t: sum(k for k, c in enumerate(t.corner) if c)
-    l1.q("L1Q1", "Dune Loop: add up the cell numbers of all its corners.", lambda c: cs(dune),
-         example=f"Volcano Leap's corners are cells {', '.join(str(k) for k, c in enumerate(volcano.corner) if c)}, adding up to {cs(volcano)}.",
-         explanation="Walk the loop in cell order; a corner is a cell where the step in and the step out point "
-                     "different ways. With Row/Col from the Track data sheet: corner ⇔ (Δrow, Δcol) in ≠ out.",
-         misreadings={"counting from cell 1": lambda c: cs(dune) + sum(dune.corner)})
-    l1.q("L1Q2", "Glacier Ring: add up the cell numbers of all its ice cells.",
-         lambda c: sum(k for k, s in enumerate(glacier.surface) if s == "i"),
-         explanation="SUMIF over the Glacier Ring cell table where Surface = i.")
+    cs = lambda t: sum(t.main_corners())
+    l1.q("L1Q1", "Dune Loop: add up the cell numbers of all the corners on the MAIN loop.", lambda c: cs(dune),
+         example=f"Volcano Leap's main-loop corners are cells {', '.join(map(str, volcano.main_corners()))}, adding up to {cs(volcano)}.",
+         explanation="Walk the main loop in cell order. A corner is a cell where the step in and the step out point "
+                     "different ways: with Row/Col from Track data, corner ⇔ (Δrow, Δcol) in ≠ (Δrow, Δcol) out.",
+         misreadings={"counting from cell 1": lambda c: cs(dune) + len(dune.main_corners())})
+    lap_sum = lambda t: sum((k + 1) * len(t.route(x)) for k, x in enumerate(RACERS))
+    l1.q("L1Q2", "Glacier Ring: work out each racer's lap length (cells on their own route). Add up roster number "
+                 "(1–8, Racers sheet) × lap length.", lambda c: lap_sum(glacier),
+         example=f"on the Dune Loop, Tank's lap is {len(dune.route(BY['T']))} cells (he takes the Dune Cut) and Blaze's "
+                 f"is {len(dune.route(BY['B']))}.",
+         explanation=lambda c: "Glacier laps: " + ", ".join(f"{x.name} {len(glacier.route(x))}" for x in RACERS) + ".",
+         misreadings={"shortcuts ignored": lambda c: sum((k + 1) * glacier.n for k in range(8)),
+                      "everyone who qualifies for ANY shortcut takes all of them": lambda c: sum(
+                          (k + 1) * (glacier.n - sum(sc.exit - sc.entry - 1 - len(sc.cells) for sc in glacier.shortcuts)
+                                     if any(sc.rule(x) for sc in glacier.shortcuts) else glacier.n)
+                          for k, x in enumerate(RACERS))})
 
     l2 = case.level(2, "Time trials", "Each racer drives 3 laps alone (no one else on track, so no slipstream), "
                     "starting from d = 0, v = 0.", points=140,
@@ -249,19 +256,20 @@ def make_case(seed: int = 5) -> Case:
          example="if the standings were A 25, B 20, …, the checksum would start 1×25 + 2×20 + …",
          explanation="SUMPRODUCT(SEQUENCE(8), sorted points).", points=50)
 
-    b = case.level(99, "Lead changes", "Who led, and when?", bonus=True, points=60)
-    b.q("B1", "Race 3: for every tick on which the lead changes hands, take tick × the new leader's roster number "
-              "(Racers sheet order, 1–8). Add them up. The leader is the racer with the largest d at the end of the "
-              "tick; if several tie, the current leader keeps the lead (otherwise the earliest on the roster).",
-        lambda c: lead_log(res[2]),
-        explanation="From the Race 3 replay grid: leader per tick with MAX/XMATCH, flag changes, SUMPRODUCT.")
+    b = case.level(99, "Lap one", "Who got round first?", bonus=True, points=60)
+    lap2 = lambda rr: sum((k + 1) * next(t for t, snap in enumerate(rr.history, start=1)
+                                          if snap[x.initial][0] >= rr.lap_length[x.initial])
+                          for k, x in enumerate(RACERS))
+    b.q("B1", "Race 3: for each racer, find the first tick on which they complete lap 1 (d ≥ their lap length). "
+              "Add up roster number × that tick.", lambda c: lap2(res[2]),
+        explanation="From the Race 3 replay grid: per racer, XMATCH the first tick with d ≥ lap length, then SUMPRODUCT.")
 
     case.design_notes = {
         "Concept": ("A kart-racing championship in a spreadsheet: three visually distinct tracks, eight characters "
                     "with stats and one trick each, and races you must predict exactly. Genre-inspired, with "
                     "all-original names, characters and rules."),
         "Intended approach": [
-            "L1: derive corners from the track geometry (direction change), plus surface lookups.",
+            "L1: derive corners from the track geometry (direction change) and each racer's route from the shortcut signs.",
             "L2: a one-racer simulation (tick rows, distance and speed), copied for each racer: learn the rules safely.",
             "L3–L5: the real model, a ticks × racers grid where every cell reads the whole previous row "
             "(slipstream needs everyone's positions). Same engine for all three tracks.",
@@ -272,6 +280,8 @@ def make_case(seed: int = 5) -> Case:
             "time. The time trials (L2) are the safe on-ramp before that.",
             "Simultaneous updates are stated loudly, because 'move one at a time' is the classic simulation bug. "
             "The wrong-answer map checks it changes every race's order.",
+            "Later tracks have more routes (Dune 1 shortcut, Glacier 2, Volcano 3 plus the lava jump), so route-building "
+            "grows with the case. Shortcut signs use stats or abilities, so every racer's route is fixed and checkable.",
             "Each track tests a different rule: sand and Big Wheels (Dune), ice momentum and the Skater (Glacier), "
             "boosts, Rocket and the Hopper's jump (Volcano). The generator only accepts start grids where every "
             "listed mistake changes that race's order, the three races have three different winners, and the title "
@@ -298,21 +308,85 @@ def make_case(seed: int = 5) -> Case:
 
 
 # ---- workbook --------------------------------------------------------------------------------
-def draw_track(ws, track, top, left, numbers=True):
-    H, W = len(track.rows), len(track.rows[0])
-    cv = GridCanvas(ws, H, W, top=top, left=left, cell_size=3.2, rulers=None, font_size=7)
-    idx = {cell: k for k, cell in enumerate(track.order)}
-    for i in range(H):
-        for j in range(W):
-            ch = track.rows[i][j]
-            colour = TILE.get(ch, TILE["."])
-            if (i, j) in idx:
-                k = idx[(i, j)]
-                label = {"S": "🏁", "b": "⚡", "j": "⤴", "L": "⤵"}.get(ch, k if numbers else None)
-                cv.paint(i, j, colour, label, "000000", size=7 if isinstance(label, int) else 11)
+def track_tiles(track, seed=0):
+    """Everything needed to draw a track: {(r, c): dict(fill, icon, kind, label, sc)}. Shared by the
+    workbook drawing and the GIF renderer so they always match."""
+    import random
+    th = THEMES[track.theme]
+    rnd = random.Random(f"{track.name}-{seed}")
+    H, W = track.size
+    tiles = {}
+    track_cells = set(track.main) | {c for sc in track.shortcuts for c in sc.cells}
+    near = {(r + a, c + b) for r, c in track_cells for a in (-1, 0, 1) for b in (-1, 0, 1)}
+    pr1, pc1, pr2, pc2 = POOLS[track.name]
+    for r in range(H):
+        for c in range(W):
+            if pr1 <= r <= pr2 and pc1 <= c <= pc2:
+                tiles[(r, c)] = dict(fill=th["pool"][(r + c) % 2], icon=th["pool_icon"] if (r * 7 + c) % 5 == 0 else None, kind="pool")
             else:
-                cv.paint(i, j, colour, "🔥" if ch == "~" else None)
-    cv.outline("404040")
+                icon = rnd.choice(th["decor"]) if (r, c) not in near and rnd.random() < 0.16 else None
+                tiles[(r, c)] = dict(fill=th["ground"][rnd.random() < 0.35], icon=icon, kind="ground")
+    corners = set(track.main_corners())
+    for k, (cell, surf) in enumerate(zip(track.main, track.main_surface)):
+        icon = {"S": "🏁", "b": "⚡", "j": "⤴", "L": "⤵"}.get(surf)
+        tiles[cell] = dict(fill=TILE[surf], icon=icon, label=k, kind="main", corner=k in corners)
+    for sc in track.shortcuts:
+        for j, (cell, surf) in enumerate(zip(sc.cells, sc.surfaces)):
+            tiles[cell] = dict(fill=TILE[surf], icon="⚡" if surf == "b" else None, label=f"{sc.key}{j + 1}", kind="short", sc=sc.key)
+        # signpost: a free scenery cell next to the entry cell
+        er, ec = track.main[sc.entry]
+        for a, b in ((-1, -1), (-1, 1), (1, -1), (1, 1), (0, -1), (-1, 0), (0, 1), (1, 0)):
+            cell = (er + a, ec + b)
+            if 0 <= cell[0] < H and 0 <= cell[1] < W and cell not in track_cells and tiles[cell]["kind"] == "ground":
+                tiles[cell] = dict(fill="FFE699", icon=None, label=sc.key, kind="sign")
+                break
+    # grandstand + start grid boxes behind the line
+    sr, sc0 = track.main[0]
+    for c in range(max(0, sc0 - 1), min(W, sc0 + 7)):
+        if sr - 2 >= 0 and (sr - 2, c) not in track_cells:
+            tiles[(sr - 2, c)] = dict(fill="595959", icon="👥", kind="stand")
+    for k in range(1, 8):
+        cell = track.main[-k]
+        tiles[cell]["grid_box"] = True
+    if track.ramp:
+        for c in range(min(track.ramp[1], track.landing[1]) + 1, max(track.ramp[1], track.landing[1])):
+            tiles[(track.ramp[0], c)] = dict(fill="FF6600" if c % 2 else "E2470F", icon="🔥", kind="pool")
+    return tiles
+
+
+def draw_track(ws, track, top, left):
+    from openpyxl.styles import Border
+    from excelcase.styles import side
+    H, W = track.size
+    cv = GridCanvas(ws, H, W, top=top, left=left, cell_size=2.6, rulers=None, font_size=7, gridlines=False)
+    for (r, c), t in track_tiles(track).items():
+        cell = cv.cell(r, c)
+        cell.fill = fill(t["fill"])
+        if t["kind"] in ("main", "short"):
+            label = t["icon"] or t["label"]
+            dark = track.theme == "volcano" and False
+            cell.value = label
+            cell.font = Font(size=6 if not t["icon"] else 9, bold=t["kind"] == "short",
+                             color="5B2C87" if t["kind"] == "short" else "1A1A1A")
+            if t["kind"] == "short":
+                s_ = side("7030A0", "mediumDashed")
+                cell.border = Border(left=s_, right=s_, top=s_, bottom=s_)
+            elif t.get("corner"):
+                s_ = side("C00000", "medium")
+                cell.border = Border(left=s_, right=s_, top=s_, bottom=s_)
+            else:                                     # every track cell gets a crisp edge
+                s_ = side("FFFFFF" if t.get("grid_box") else "404040", "thin")
+                cell.border = Border(left=s_, right=s_, top=s_, bottom=s_)
+        elif t["kind"] == "sign":
+            cell.value = t["label"]
+            cell.font = Font(size=9, bold=True, color="7030A0")
+            s_ = side("7030A0", "medium")
+            cell.border = Border(left=s_, right=s_, top=s_, bottom=s_)
+        elif t.get("icon"):
+            cell.value = t["icon"]
+            cell.font = Font(size=9)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    cv.outline("262626", "thick")
     return cv
 
 
@@ -322,26 +396,61 @@ def build(seed: int = 5, outdir: str | Path = "out/grid_prix"):
     b = CaseBuilder(case)
 
     ts = b.data_sheet("Tracks", gridlines=False, tab_colour="548235")
-    ts.cell(1, 2, "THE TRACKS – numbers are cell numbers along the lap (🏁 = cell 0). Laps run in increasing cell order.") \
-        .font = Font(bold=True, size=12)
-    for k, t in enumerate(TRACKS):
-        top = 4 + k * 13
-        ts.cell(top - 1, 2, f"{t.name} – {t.n} cells per lap").font = Font(bold=True, size=11)
-        cv = draw_track(ts, t, top, 2)
+    ts.cell(1, 2, "THE TRACKS – numbers are main-loop cells in driving order (🏁 = cell 0); purple dashed cells are "
+                  "shortcuts (A1, A2, …) with their sign at the fork.").font = Font(bold=True, size=12)
+    blurbs = {"Dune Loop": "Sand everywhere. One shortcut: deep sand, Big Wheels only.",
+              "Glacier Ring": "Ice keeps your speed, even in corners. Two shortcuts: an ice bridge and a snow tunnel.",
+              "Volcano Leap": "Three shortcuts, boost pads, and a lava jump only a Hopper can make."}
+    row = 3
+    for t in TRACKS:
+        ts.merge_cells(start_row=row, start_column=2, end_row=row, end_column=2 + t.size[1] - 1)
+        hdr = ts.cell(row, 2, f"{t.name}  ·  main loop {t.n} cells  ·  {len(t.shortcuts)} shortcut"
+                              f"{'s' if len(t.shortcuts) != 1 else ''}{'  ·  lava jump' if t.ramp else ''}")
+        hdr.font = Font(bold=True, size=12, color="FFFFFF")
+        hdr.fill = fill({"desert": "BF8F00", "glacier": "2F75B5", "volcano": "C00000"}[t.theme])
+        ts.cell(row + 1, 2, blurbs[t.name]).font = Font(italic=True, size=9, color="595959")
+        cv = draw_track(ts, t, row + 2, 2)
+        # sign board to the right of each map
+        sb = 2 + t.size[1] + 1
+        ts.cell(row + 2, sb, "Signs").font = Font(bold=True)
+        for k, sc in enumerate(t.shortcuts):
+            ts.cell(row + 3 + k, sb, sc.key).font = Font(bold=True, color="7030A0")
+            ts.cell(row + 3 + k, sb + 1, f"{sc.name}: {sc.rule_text}").font = Font(size=10)
+        row += t.size[0] + 4
+    sb = 2 + max(t.size[1] for t in TRACKS) + 1
+    ts.column_dimensions[sheets.col(sb)].width = 3
+    ts.column_dimensions[sheets.col(sb + 1)].width = 44
     lg = Legend().add("road", fill_hex=TILE["r"]).add("sand", fill_hex=TILE["s"]).add("ice", fill_hex=TILE["i"]) \
-        .add("boost pad", "⚡", TILE["b"]).add("ramp / landing", "⤴", TILE["j"]).add("lava (not track)", "🔥", TILE["~"]) \
-        .add("start / finish = cell 0", "🏁", TILE["S"])
-    cv.legend(lg, top=4, left=24)
+        .add("boost pad", "⚡", TILE["b"]).add("lava ramp / landing", "⤴", TILE["j"]).add("start / finish = cell 0", "🏁", TILE["S"]) \
+        .add("corner (main loop)", "", "FFFFFF").add("shortcut cell", "A1", "FFFFFF").add("signpost", "A", "FFE699")
+    from openpyxl.styles import Border
+    from excelcase.styles import side
+    cv.legend(lg, top=row, left=sb, label_width=44)
+    for k, (style, colour) in enumerate([(None, None)] * 6 + [("medium", "C00000"), ("mediumDashed", "7030A0"), ("medium", "7030A0")]):
+        if style:
+            s_ = side(colour, style)
+            ts.cell(row + 1 + k, sb).border = Border(left=s_, right=s_, top=s_, bottom=s_)
 
     td = b.data_sheet("Track data", tab_colour="A9D08E")
     for k, t in enumerate(TRACKS):
         left = 2 + k * 6
         sheets.set_widths(td, {left: 6, left + 1: 6, left + 2: 6, left + 3: 9})
         td.cell(1, left, t.name).font = Font(bold=True)
-        sheets.write_table(td, 2, left, ["Cell", "Row", "Col", "Surface"],
-                           [(c, i + 1, j + 1, s if s != "S" else "start") for c, ((i, j), s) in enumerate(zip(t.order, t.surface))],
-                           name=t.name.replace(" ", ""))
-    td.cell(1, 20, "Surfaces: r road, s sand, i ice, b boost, j ramp, L landing.").font = Font(italic=True, size=9)
+        rows = [(cid, r + 1, c + 1, {"S": "start"}.get(s_, s_)) for cid, (r, c), s_ in
+                [(str(k2), cell, s2) for k2, (cell, s2) in enumerate(zip(t.main, t.main_surface))] +
+                [(f"{sc.key}{j + 1}", cell, s2) for sc in t.shortcuts for j, (cell, s2) in enumerate(zip(sc.cells, sc.surfaces))]]
+        sheets.write_table(td, 2, left, ["Cell", "Row", "Col", "Surface"], rows, name=t.name.replace(" ", ""))
+    td.cell(1, 20, "Surfaces: r road, s sand, i ice, b boost, j ramp, L landing. Rows/cols match the Tracks maps.").font = Font(italic=True, size=9)
+
+    sh = b.data_sheet("Shortcuts", tab_colour="7030A0")
+    sheets.set_widths(sh, {1: 2, 2: 14, 3: 6, 4: 15, 5: 12, 6: 12, 7: 40})
+    sheets.write_table(sh, 2, 2, ["Track", "Sign", "Shortcut", "Leaves at cell", "Rejoins at cell", "Who takes it (always)"],
+                       [(t.name, sc.key, sc.name, sc.entry, sc.exit, sc.rule_text) for t in TRACKS for sc in t.shortcuts],
+                       name="Shortcuts")
+    if TRACKS[2].ramp:
+        r_, l_ = TRACKS[2].main.index(TRACKS[2].ramp), TRACKS[2].main.index(TRACKS[2].landing)
+        sh.cell(4 + sum(len(t.shortcuts) for t in TRACKS), 2,
+                f"Volcano Leap lava jump: ramp = cell {r_}, landing = cell {l_} (Hoppers at speed 4+ only).").font = Font(italic=True)
 
     rs = b.data_sheet("Racers", gridlines=False, tab_colour="7030A0")
     rs.cell(1, 2, "THE RACERS").font = Font(bold=True, size=14)
@@ -349,12 +458,12 @@ def build(seed: int = 5, outdir: str | Path = "out/grid_prix"):
     for k, h in enumerate(["#", "Racer", "Initial", "Top", "Accel", "Grip", "Trick"]):
         c = rs.cell(3, 2 + k, h); c.font = Font(bold=True, color="FFFFFF"); c.fill = fill("305496")
     for k, r in enumerate(RACERS, start=1):
-        row = 3 + k
-        rs.row_dimensions[row].height = 30
-        rs.cell(row, 2, k)
-        rs.cell(row, 3, f"{r.icon} {r.name}").font = Font(size=14, bold=True)
+        row_ = 3 + k
+        rs.row_dimensions[row_].height = 30
+        rs.cell(row_, 2, k)
+        rs.cell(row_, 3, f"{r.icon} {r.name}").font = Font(size=14, bold=True)
         for j, v in enumerate([r.initial, r.top, r.acc, r.grip, r.describe()]):
-            rs.cell(row, 4 + j, v).alignment = Alignment(vertical="center", wrap_text=True)
+            rs.cell(row_, 4 + j, v).alignment = Alignment(vertical="center", wrap_text=True)
     sheets.add_name(b.wb, "RacerTable", rs, "$B$4:$H$11")
 
     gs = b.data_sheet("Grids", tab_colour="C00000")
@@ -364,6 +473,13 @@ def build(seed: int = 5, outdir: str | Path = "out/grid_prix"):
 
     @b.solution
     def worked(b: CaseBuilder):
+        rt = b.solution_sheet("Routes", "Each racer's lap route on every track (which shortcuts they take, and their lap "
+                              "length). Getting the routes right is the base for every later answer.")
+        sheets.set_widths(rt, {2: 12, 3: 14, 4: 14, 5: 14})
+        sheets.write_table(rt, 2, 2, ["Racer", *[f"{t.name} lap" for t in TRACKS], *[f"{t.name} shortcuts" for t in TRACKS]],
+                           [(f"{x.icon} {x.name}", *[len(t.route(x)) for t in TRACKS],
+                             *[", ".join(sc.name for sc in t.shortcuts if sc.rule(x)) or "–" for t in TRACKS]) for x in RACERS],
+                           name="SolRoutes")
         rp = b.solution_sheet("Race replays", "Every race tick by tick: each racer's distance d at the end of each "
                               "tick (the model players must build), with a position chart per race. Use it to "
                               "find the exact tick where a player's simulation first diverges.")
@@ -387,31 +503,53 @@ def build(seed: int = 5, outdir: str | Path = "out/grid_prix"):
     return b, b.save(Path(outdir) / "grid_prix.xlsx")
 
 
-def race_gif(track, res, out, px=26, every=1):
-    """Animated GIF of a race: emoji racers moving around the track."""
+def track_image(track, px=26):
+    """Pillow picture of a track (same tiles as the workbook map)."""
     from PIL import Image, ImageDraw
     from excelcase.render import _emoji_img, _font
-    H, W = len(track.rows), len(track.rows[0])
-    base = Image.new("RGB", (W * px, H * px + 30), "white")
-    dr = ImageDraw.Draw(base)
-    for i in range(H):
-        for j in range(W):
-            hexc = TILE.get(track.rows[i][j], TILE["."])
-            dr.rectangle([j * px, i * px + 30, (j + 1) * px - 1, (i + 1) * px + 29], fill=tuple(int(hexc[k:k + 2], 16) for k in (0, 2, 4)))
+    H, W = track.size
+    hexrgb = lambda h: tuple(int(h[k:k + 2], 16) for k in (0, 2, 4))
+    im = Image.new("RGB", (W * px, H * px + 34), "white")
+    dr = ImageDraw.Draw(im)
+    for (r, c), t in track_tiles(track).items():
+        x, y = c * px, r * px + 34
+        dr.rectangle([x, y, x + px - 1, y + px - 1], fill=hexrgb(t["fill"]))
+        if t["kind"] == "short":
+            dr.rectangle([x + 1, y + 1, x + px - 2, y + px - 2], outline=hexrgb("7030A0"), width=2)
+        elif t.get("corner"):
+            dr.rectangle([x, y, x + px - 1, y + px - 1], outline=hexrgb("C00000"), width=2)
+        elif t["kind"] == "main":
+            dr.rectangle([x, y, x + px - 1, y + px - 1], outline=hexrgb("404040"), width=1)
+        if t["kind"] == "sign":
+            dr.text((x + px // 2 - 5, y + 4), t["label"], fill=hexrgb("7030A0"), font=_font(px - 10, True))
+        elif t.get("icon"):
+            em = _emoji_img(t["icon"], px - 6)
+            if em:
+                im.paste(em, (x + 3, y + 3), em)
+    return im
+
+
+def race_gif(track, res, out, px=26, every=1):
+    """Animated GIF of a race: emoji racers driving their own routes around the track."""
+    from PIL import ImageDraw
+    from excelcase.render import _emoji_img, _font
+    base = track_image(track, px)
+    routes = {x.initial: track.route(x) for x in RACERS}
     frames = []
     for tk, snap in enumerate(res.history[::every], start=1):
         fr = base.copy(); fd = ImageDraw.Draw(fr)
-        fd.text((6, 6), f"{track.name} – tick {tk * every}", fill="black", font=_font(16, True))
+        fd.text((6, 7), f"{track.name}  –  tick {tk * every}", fill="black", font=_font(17, True))
         occupied = {}
         for ini, (dist, _) in snap.items():
-            cell = track.order[max(dist, 0) % track.n] if dist < 3 * track.n else track.order[0]
+            rt = routes[ini]
+            cell = rt[dist % len(rt)]["cell"] if dist < 3 * len(rt) else rt[0]["cell"]
             k = occupied.get(cell, 0); occupied[cell] = k + 1
-            em = _emoji_img(BY[ini].icon, px - 4)
+            em = _emoji_img(BY[ini].icon, px - 2)
             if em:
-                fr.paste(em, (cell[1] * px + 2 + k * 5, cell[0] * px + 32 - k * 5), em)
+                fr.paste(em, (cell[1] * px + 1 + k * 6, cell[0] * px + 35 - k * 6), em)
         frames.append(fr)
     frames += [frames[-1]] * 8
-    frames[0].save(out, save_all=True, append_images=frames[1:], duration=260, loop=0)
+    frames[0].save(out, save_all=True, append_images=frames[1:], duration=220, loop=0)
     return out
 
 
@@ -421,9 +559,12 @@ if __name__ == "__main__":
     builder, paths = build(seed)
     print(validate.full_check(builder, paths, make_case=make_case, formulas=False))
     out = Path(paths["player"]).parent
-    render.render_sheet(paths["player"], out / "tracks.png", sheet="Tracks", cell_range="A1:AB40", scale=1.3)
+    render.render_sheet(paths["player"], out / "tracks.png", sheet="Tracks", scale=1.2)
+    for t in TRACKS:
+        track_image(t, 30).save(out / f"map_{t.theme}.png")
     render.render_sheet(paths["player"], out / "racers.png", sheet="Racers", cell_range="A1:H12", scale=1.5)
     d = builder.case.ctx.data
     race_gif(TRACKS[2], d["results"][2], out / "volcano_race.gif")
     race_gif(TRACKS[1], d["results"][1], out / "glacier_race.gif")
+    race_gif(TRACKS[0], d["results"][0], out / "dune_race.gif")
     print({k: v["answer"] for k, v in builder.case.answer_key().items()})
