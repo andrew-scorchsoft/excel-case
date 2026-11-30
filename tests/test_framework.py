@@ -314,7 +314,7 @@ def test_format_hints_and_story_rendered(tmp_path):
     from openpyxl import load_workbook
     b, paths = build_tiny(tmp_path)
     text = [str(c.value) for row in load_workbook(paths["player"])["Case"].iter_rows() for c in row if c.value]
-    assert "whole number" in text and "text (any case)" in text
+    assert "whole number" in text and any("(any case)" in t for t in text)
     assert any(t.startswith("Your mission") for t in text) and any(t.startswith("➜") for t in text)
     assert any(t.startswith("TASK ▸") for t in text) and any(t.startswith("▶  START HERE") for t in text)
 

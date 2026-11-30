@@ -68,10 +68,18 @@ class Question:
             return 26 * 26 if len(answer) == 2 else 36
         return None
 
-    def format_hint(self) -> str:
+    def format_hint(self, answer: Any = None) -> str:
         """What a valid answer looks like. Players should never lose points guessing the format."""
         if self.answer_format:
             return self.answer_format
+        if self.answer_type != "number" and answer is not None and not self.case_sensitive:
+            a = str(answer).strip()
+            if a.isalpha():
+                return f"{len(a)} letter{'s' if len(a) > 1 else ''} (any case)"
+            if a.isdigit():
+                return f"{len(a)} digits (keep any leading zeros)"
+            if a.isalnum():
+                return "letters and digits (any case)"
         if self.answer_type == "number":
             if not self.tolerance:
                 return "whole number"

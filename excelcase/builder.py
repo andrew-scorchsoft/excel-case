@@ -290,6 +290,10 @@ class CaseBuilder:
             from openpyxl.styles import Protection
             pc.protection = Protection(locked=False)
             self.param_cells[q.id] = pc.coordinate
+            from .sheets import input_cells
+            keys = sorted(int(k) for k in q.dynamic["table"])
+            input_cells(ws, pc.coordinate, "whole", title=q.dynamic["param"][:32], lo=keys[0], hi=keys[-1],
+                        prompt=f"Type {q.dynamic['param']} as a whole number from {keys[0]} to {keys[-1]}.")
             add_name(self.wb, f"PARAM_{q.id}", ws, f"${pc.column_letter}${pc.row}")
             ws.cell(r, _PTS_COL, q.dynamic["param"]).font = Font(name=t.font, size=8, italic=True, color=t.muted)
             r += 1
@@ -297,7 +301,14 @@ class CaseBuilder:
         write_paragraph(ws, r, _PROMPT_FIRST, q.prompt, _PROMPT_COLS)
         a = ws.cell(r, _ANS_COL)
         apply(a, **t.answer())
-        a.number_format = "General" if q.answer_type == "number" else "@"
+        from .model import verify_dp
+        from .sheets import input_cells
+        kind = "text" if q.answer_type != "number" else ("decimal" if q.tolerance else "whole")
+        hint = q.format_hint(q.solve(self.case.ctx))
+        input_cells(ws, a.coordinate, kind, title=f"{q.id}: {hint}",
+                    prompt=f"Type your answer here: {hint}." + (
+                        " Keep the minus sign if there is one." if kind == "decimal" else ""),
+                    dp=verify_dp(q) if kind == "decimal" else 0)
         from openpyxl.styles import Protection
         a.protection = Protection(locked=False)
         self.answer_cells[q.id] = a.coordinate
@@ -306,7 +317,7 @@ class CaseBuilder:
         r += 1
         if q.example:
             write_paragraph(ws, r, _PROMPT_FIRST, f"Example: {q.example}", _PROMPT_COLS, style=t.example())
-        fh = ws.cell(r, _ANS_COL, q.format_hint())
+        fh = ws.cell(r, _ANS_COL, q.format_hint(q.solve(self.case.ctx)))
         apply(fh, font=Font(name=t.font, size=8, italic=True, color=t.muted), alignment=Alignment(horizontal="center", vertical="top"))
         if self.verify and not q.dynamic:
             light = self._verify_formula(q, a.coordinate)

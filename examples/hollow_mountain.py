@@ -584,6 +584,10 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
     for rr in range(3, 3 + n):
         for cc in (6, 7, 8):
             cr.cell(rr, cc).fill = fill("FFF2CC")
+    sheets.input_cells(cr, f"F3:G{2 + n}", "whole", title="Pixel U / V", strict=False,
+                       prompt="Whole-number pixel column (U) or row (V) from the camera formulas.")
+    sheets.input_cells(cr, f"H3:H{2 + n}", "binary", title="Visible?", strict=False,
+                       prompt="1 if the crystal is visible on screen (NEAR ≤ D ≤ FAR and on the screen), else 0.")
     for nm, cc in (("VOX_X", 3), ("VOX_Y", 4), ("VOX_Z", 5), ("VOX_U", 6), ("VOX_V", 7), ("VOX_VIS", 8)):
         sheets.add_name(b.wb, nm, cr, f"${sheets.col(cc)}$3:${sheets.col(cc)}${2 + n}")
     cr.freeze_panes = "C3"
@@ -607,8 +611,10 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
         if editable:
             c.fill, c.border = fill("FFF2CC"), Border(left=side("BF8F00"), right=side("BF8F00"), top=side("BF8F00"), bottom=side("BF8F00"))
         sheets.add_name(b.wb, nm, vp, f"$C${rr}")
-    dv = DataValidation(type="decimal", operator="between", formula1="-360", formula2="360", allow_blank=False)
-    vp.add_data_validation(dv); dv.add("C3:C4")
+    sheets.input_cells(vp, "C3", "decimal", title="Yaw (degrees)", lo=-360, hi=360,
+                       prompt="Turn the camera left/right, in degrees: MOD(key + bearing, 360) for a lookout.")
+    sheets.input_cells(vp, "C4", "decimal", title="Pitch (degrees)", lo=-90, hi=90,
+                       prompt="Tilt the camera up/down, in degrees. The words hide between 5 and 25.")
     vp.cell(13, 2, "Visible").font = Font(bold=True)
     vp.cell(13, 3, "=SUM(VOX_VIS)")
     vp.cell(14, 2, "Tip: in Excel, Developer ▸ Insert ▸ Scroll Bar linked to C3 lets you orbit smoothly.") \

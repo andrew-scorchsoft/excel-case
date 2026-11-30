@@ -494,7 +494,9 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
     for k, (lab, _) in enumerate(labels):
         lt.cell(3 + k, 34, lab).font = Font(bold=True)
     st = lt.cell(3, 33)
-    st.number_format = "hh:mm"
+    sheets.input_cells(lt, "AG3", "time", title="Event start time",
+                       prompt="The time the event (or your practice run) started, e.g. 14:00. The event minute "
+                              "and water height update from it.")
     st.fill = _fill("FFF2CC")
     st.protection = Protection(locked=False)
     lt.cell(4, 33, '=IF(ISNUMBER(AG3),INT(MOD(MOD(NOW(),1)-AG3,1)*1440),"type a start time")')

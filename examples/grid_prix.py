@@ -611,6 +611,8 @@ def build(seed: int = 5, outdir: str | Path = "out/grid_prix"):
     n = len(LEGAL)
     for rr in range(4, 4 + n):
         cm.cell(rr, 5).fill = fill("FFF2CC")
+    sheets.input_cells(cm, f"E4:E{3 + n}", "whole", title="Spread", lo=0, hi=27,
+                       prompt="Champion's points minus last place's points over the three races, with this build.")
     E, T, S = f"$B$4:$B${3 + n}", f"$C$4:$C${3 + n}", f"$E$4:$E${3 + n}"
     top, left = 4, 9
     cm.cell(top - 2, left, "Balance landscape: rows = Engine, columns = Tyres (Body = 10 − Engine − Tyres). "

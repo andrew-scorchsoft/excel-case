@@ -150,3 +150,43 @@ def prefix_future_functions(wb) -> int:
                     if nv != v:
                         c.value = nv; n += 1
     return n
+
+
+# ---- player input cells: right type, right display, a hover prompt and a gentle guard -----------------
+def input_cells(ws: Worksheet, cells: str, kind: str, title: str = "", prompt: str = "",
+                lo: float | None = None, hi: float | None = None, dp: int = 0, strict: bool = True) -> None:
+    """Give player-typed cells the right number format and a data-validation rule with an input message.
+
+    kind: "whole" | "decimal" | "text" | "time" | "binary". ``cells`` is a range string ("C3:C4 F2").
+    Validation only checks what is TYPED; formulas that return values are never blocked. ``strict`` = stop
+    (refuse) on a wrong type; otherwise warn and allow."""
+    from openpyxl.worksheet.datavalidation import DataValidation
+    fmt = {"whole": "0", "binary": "0", "decimal": "0." + "0" * dp if dp else "0.0###", "text": "@",
+           "time": "hh:mm"}[kind]
+    for part in cells.split():
+        for row in ws[part] if ":" in part else [[ws[part]]]:
+            for c in row:
+                c.number_format = fmt
+    if kind == "text":
+        dv = DataValidation(type="textLength", operator="between", formula1="1", formula2="60")
+        err = "Type a short code or word (letters and digits)."
+    elif kind == "time":
+        dv = DataValidation(type="time", operator="between", formula1="0", formula2="0.999988")
+        err = "Type a time of day, e.g. 14:00."
+    else:
+        typ = "whole" if kind in ("whole", "binary") else "decimal"
+        if kind == "binary":
+            lo, hi = 0, 1
+        lo = -999999999999999 if lo is None else lo
+        hi = 999999999999999 if hi is None else hi
+        dv = DataValidation(type=typ, operator="between", formula1=str(lo), formula2=str(hi))
+        rng = "" if abs(lo) >= 1e14 else f" between {lo:g} and {hi:g}"
+        err = (f"Type a whole number{rng} (no decimals)." if typ == "whole"
+               else f"Type a number{rng}" + (f", to {dp} decimal places." if dp else "."))
+    dv.allow_blank = True
+    dv.showInputMessage, dv.showErrorMessage = bool(prompt), True
+    dv.promptTitle, dv.prompt = (title or "Your answer")[:32], prompt[:250]
+    dv.errorTitle, dv.error = "Check the format", err[:250]
+    dv.errorStyle = "stop" if strict else "warning"
+    ws.add_data_validation(dv)
+    dv.add(cells)

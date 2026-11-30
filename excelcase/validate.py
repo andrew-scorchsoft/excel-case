@@ -300,6 +300,16 @@ def validate_workbook(player_path: str | Path, key_path: str | Path | None = Non
             v = wb[sheet][coord.replace("$", "")].value
             if v not in (None, ""):
                 rep.add("error", "answer-leak", f"{nm} ({sheet}!{coord}) is pre-filled with {v!r}")
+            cell = wb[sheet][coord.replace("$", "")]
+            want_text = spec.get("answer_type") == "text"
+            if want_text and cell.number_format != "@":
+                rep.add("error", "input-format", f"{nm} is a text answer but its box is formatted {cell.number_format!r} "
+                        "(Excel would eat leading zeros, e.g. 01101110)")
+            if not want_text and cell.number_format in ("General", "@"):
+                rep.add("error", "input-format", f"{nm} is a number but its box is formatted {cell.number_format!r} "
+                        "(long answers would show as 2.35E+14; decimals would not show their places)")
+            if not any(coord.replace("$", "") in str(dv.sqref) for dv in wb[sheet].data_validations.dataValidation):
+                rep.add("warning", "input-validation", f"{nm} has no data validation / input prompt")
     # clarity: every "<Name> sheet" the player is told about must exist in *their* file
     import re as _re
     case_text = " ".join(str(c.value) for row in wb.worksheets[0].iter_rows() for c in row if isinstance(c.value, str))
