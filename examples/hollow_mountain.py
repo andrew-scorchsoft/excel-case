@@ -36,6 +36,7 @@ WORDS = ["PEARL", "CORAL", "GHOST", "TIDES", "RAVEN", "STORM", "BONES", "CROWN",
 # words must not occur in the story/rules text (the leak validator checks this)
 TEST_WORD = "AHOY"
 BASE_CAM = Camera()
+PITCH_LO, PITCH_HI = 5, 25          # the real tilt is somewhere in here; players find it by tilting the camera
 
 
 def lab(i, j):
@@ -226,7 +227,7 @@ def generate(seed: int) -> dict:
             voxels = anamorphic_scene(views, r, n_noise=1600, n_decoys_per_view=80, noise_radius=(7.5, 12.5))
         except RuntimeError:
             continue
-        if not check_scene(voxels, views):
+        if not check_scene(voxels, views) and not _false_words(voxels, cams):
             break
     else:
         raise RuntimeError("could not build a crystal scene for this seed")
@@ -235,6 +236,22 @@ def generate(seed: int) -> dict:
     key = list(range(1, 6)); r.shuffle(key)
     d["vault_key"] = key
     return d
+
+
+def _false_words(P, cams) -> list:
+    """The pitch is now FOUND by tilting the camera at the right yaw: no other pitch 5–25 may show a legible word."""
+    bad = []
+    bitmaps = [text_bitmap(w, BASE_CAM.W, BASE_CAM.H) for w in [*WORDS, TEST_WORD]]
+    for cam in cams:
+        for p in range(PITCH_LO, PITCH_HI + 1):
+            if p == cam.pitch:
+                continue
+            img = replace(cam, pitch=p).render(np.asarray(P, dtype=float))
+            for bm in bitmaps:
+                inter, union = int((img & bm).sum()), int((img | bm).sum())
+                if union and inter / union > 0.5:
+                    bad.append((cam.yaw, p))
+    return bad
 
 
 def vault_code(words, key):
@@ -273,27 +290,13 @@ def make_case(seed: int = 21) -> Case:
                "bearings and the vault key. Crystals sheet: 3D positions of every crystal. Viewport sheet: a "
                "ready-made screen that lights a pixel for each crystal *you* project onto it."),
         rules=[
-            "Squares use the rulers (columns A–X, rows 1–24), not Excel addresses: square C7 is INDEX(Alt, 7, 3) "
-            "(or INDEX(Cave, 7, 3) underground). You start on ▶ (Journal) on the surface.",
-            f"Surface move N/S/E/W: allowed onto altitude ≥ 1 if |Δaltitude| ≤ {MAX_CLIMB}. "
-            "Cost = 1 + 2 × (metres climbed); going down or level costs 1.",
-            "Cave move N/S/E/W between two open '.' squares: cost 1. Altitude doesn't matter underground.",
-            f"Cave mouth (Journal): switch between surface and cave on the same square, either way, cost {MOUTH_COST}.",
-            "Hidden passage (Journal): one-way, from its From square/layer to its To square/layer, at its cost.",
-            "Fastest route = smallest total cost using any mix of the above. You reach a lookout when you stand on "
-            "its square on the SURFACE layer.",
-            "Camera: X1 = X·cos(yaw) − Z·sin(yaw);  Z1 = X·sin(yaw) + Z·cos(yaw);  Y2 = Y·cos(pitch) − Z1·sin(pitch);  "
-            "D = R + Y·sin(pitch) + Z1·cos(pitch). Angles are in degrees.",
-            "Pixel: U = ROUND(F·X1/D, 0) + CX;  V = CY − ROUND(F·Y2/D, 0). A crystal is visible only if "
-            "NEAR ≤ D ≤ FAR and the pixel lies on the screen (1 ≤ U ≤ W, 1 ≤ V ≤ H). Constants are on the Viewport sheet.",
-            "Fill the yellow U, V and Vis (1/0) columns on the Crystals sheet; the Viewport lights up by itself.",
-            "Lookout key = (fastest cost to A) × (fastest cost to B) × (fastest cost to C). The Journal's "
-            "surveyor's tally ((A + 2·B + 3·C) MOD 7) is a quick check on your three costs. For each lookout: "
-            "yaw = MOD(key + its bearing, 360) and pitch = 5 + MOD(key + its tilt, 21). Bearings and tilts are in the Journal.",
+            "Squares use the rulers (columns A–X, rows 1–24), not Excel addresses: square C7 is INDEX(Alt, 7, 3). "
+            "Places (▶, the well, lookouts A–C) are listed in the Journal.",
         ])
     case.ctx.data.update(d)
 
     l1 = case.level(1, "Contours", "Read the altitude map on the Surface sheet.", points=60,
+                    rules=["The Surface sheet (named range Alt) gives each square's altitude in metres; 0 is sea."],
                     story_beat="The chart from the castle library matches the mountain in front of you, contour for contour.",
                     breadcrumb="The lookouts sit on sheer pillars. Ropes would help. You don't have any.")
     l1.q("L1Q1", "What is the altitude of lookout A?", lambda c: alt[va[0]][va[1]],
@@ -307,6 +310,8 @@ def make_case(seed: int = 21) -> Case:
                     "reachable one that you may step onto, until a round adds nothing. Cheapest cost: start at 0 on ▶ "
                     "and blank elsewhere, then each round set cost = MIN(own cost, neighbour's cost + step cost) "
                     "until nothing changes.", points=120,
+                    rules=[f"Surface move N/S/E/W: allowed onto altitude ≥ 1 if the altitude changes by at most {MAX_CLIMB}.",
+                           "Cost of a move = 1 + 2 × (metres climbed). Going down or staying level costs 1."],
                     story_beat="Climbing is hard work: every metre up costs double. Going down is easy.",
                     breadcrumb="At the bottom of the old well: a draught of cold air from somewhere far below.")
     l2.q("L2Q1", "How many surface squares can you reach from ▶ (including ▶)?", lambda c: len(surf_only),
@@ -331,8 +336,14 @@ def make_case(seed: int = 21) -> Case:
                            "RELAX(g,\"E\"), RELAX(g,\"W\"))))   // RELAX shifts g one square and adds the step cost, "
                            "or 1E9 where the climb is illegal"))
 
-    l3 = case.level(3, "Underground", "Find the fastest route to lookout A. From here on, everything in the rules counts: "
-                    "walking, caves, cave mouths and hidden passages.", points=180,
+    l3 = case.level(3, "Underground", "Find the fastest route to lookout A, now using caves and secret passages too.",
+                    points=180,
+                    rules=["Cave move N/S/E/W between two open '.' squares (Caves sheet, named range Cave): cost 1. "
+                           "Altitude doesn't matter underground.",
+                           f"Cave mouth (Journal): switch between surface and cave on the same square, either way, cost {MOUTH_COST}.",
+                           "Hidden passage (Journal): one-way, from its From square/layer to its To square/layer, at its cost.",
+                           "Fastest route = smallest total cost using any mix of surface moves, cave moves, mouths and "
+                           "passages. You reach a lookout when you stand on its square on the SURFACE."],
                     story_beat="The mountain is hollow. Lookout A's pillar has a shaft running straight down into the caves.",
                     breadcrumb="Scratched on the cave wall: a list of passages that only go one way. Someone mapped these before you.")
     l3.q("L3Q1", "What is the fastest route cost from ▶ to lookout A?", lambda c: d["costs"][0], answer_space=90,
@@ -356,8 +367,19 @@ def make_case(seed: int = 21) -> Case:
 
     l5 = case.level(5, "The lookouts", story_beat="Legend says the crystals were placed so that each word appears from "
                     "one exact spot and one exact angle. Look from anywhere else and you see glitter.",
-                    description="Implement the camera on the Crystals sheet, then point it from each lookout (yaw and pitch "
-                    "from the key rule). Each lookout shows one 5-letter word. Then open the vault.", points=400)
+                    rules=["Lookout key = (fastest cost to A) × (fastest cost to B) × (fastest cost to C). The Journal's "
+                           "surveyor's tally ((A + 2·B + 3·C) MOD 7) is a quick check on your three costs.",
+                           "Each lookout's yaw = MOD(key + its bearing, 360); bearings are in the Journal. The tilt "
+                           f"(pitch) was never written down: each word hides between {PITCH_LO}° and {PITCH_HI}° (whole degrees).",
+                           "Camera: X1 = X·cos(yaw) − Z·sin(yaw);  Z1 = X·sin(yaw) + Z·cos(yaw);  Y2 = Y·cos(pitch) − "
+                           "Z1·sin(pitch);  D = R + Y·sin(pitch) + Z1·cos(pitch). Angles are in degrees.",
+                           "Pixel: U = ROUND(F·X1/D, 0) + CX;  V = CY − ROUND(F·Y2/D, 0). A crystal is visible only if "
+                           "NEAR ≤ D ≤ FAR and 1 ≤ U ≤ W, 1 ≤ V ≤ H. Constants are on the Viewport sheet.",
+                           "Fill the yellow U, V and Vis (1/0) columns on the Crystals sheet; the Viewport lights up by "
+                           "itself. Set the yaw, then tilt until glitter snaps into a word."],
+                    description="Build the camera on the Crystals sheet. For each lookout, set the yaw from the key rule, "
+                    f"then tilt the camera (pitch {PITCH_LO}–{PITCH_HI}) until a 5-letter word snaps into focus. Then open "
+                    "the vault.", points=400)
     for k, name in enumerate("ABC"):
         l5.q(f"L5Q{k + 1}", f"Which word do you see from lookout {name}?", (lambda kk: lambda c: d["words"][kk])(k),
              answer_type="text",
@@ -367,8 +389,8 @@ def make_case(seed: int = 21) -> Case:
                           for k2, _, ws in d["herrings"]},
              explanation=(lambda kk, nm: lambda c: (
                  f"Key = {d['costs'][0]}×{d['costs'][1]}×{d['costs'][2]} = {d['key']}. Yaw = MOD({d['key']} + "
-                 f"{d['corrections'][kk]}, 360) = {d['cams'][kk].yaw:g}°, pitch = 5 + MOD({d['key']} + {d['tilts'][kk]}, 21) "
-                 f"= {d['cams'][kk].pitch:g}°. Without the NEAR/FAR test, decoy crystals on the same sight-lines flood "
+                 f"{d['corrections'][kk]}, 360) = {d['cams'][kk].yaw:g}°. Tilting through pitch {PITCH_LO}–{PITCH_HI} at that "
+                 f"yaw, the word appears only at pitch {d['cams'][kk].pitch:g}°. Without the NEAR/FAR test, decoy crystals on the same sight-lines flood "
                  f"the screen. If any route cost is wrong, every lookout faces noise, or worse, one of the red-herring "
                  f"word triples. See the Lookout sheet."))(k, name))
 
@@ -435,6 +457,10 @@ def make_case(seed: int = 21) -> Case:
             "A known test view (AHOY at yaw 0) lets players debug the camera before trusting their route costs.",
         ],
         "Traps & alternative routes": [
+            "Exploration (playtest feedback: 'is finding where to look spoon-fed?'): the route key fixes each "
+            "lookout's yaw, but the tilt is smudged out of the Journal. Players tilt the live Viewport through pitch "
+            "5–25 and watch for the moment glitter becomes a word, so the reveal is something they discover. The "
+            "generator rejects scenes where any other tilt at that yaw shows a legible word.",
             "Tester round (sweep cheat): an automated yaw/pitch sweep scored by lit pixels found all three words "
             "without routing. Fix: two red-herring triples at the angles of the two most common mistakes (cave "
             "arrival at A; step counts instead of costs). Each is fully self-consistent, so a sweeper sees three "
@@ -543,7 +569,7 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
                        [(p["id"], lay[p["from"][0]], lab(*p["from"][1:]), lay[p["to"][0]], lab(*p["to"][1:]), p["cost"])
                         for p in d["passages"]], name="Passages")
     sheets.write_table(jn, 2, 12, ["Lookout", "Bearing", "Tilt"],
-                       [(n, corr, tilt) for n, corr, tilt in zip("ABC", d["corrections"], d["tilts"])], name="Lookouts")
+                       [(n, corr, "smudged") for n, corr in zip("ABC", d["corrections"])], name="Lookouts")
     jn.cell(10, 12, "Surveyor's tally (checkpoint)").font = Font(bold=True)
     jn.cell(11, 12, "(A + 2×B + 3×C) MOD 7:")
     jn.cell(11, 15, (d["costs"][0] + 2 * d["costs"][1] + 3 * d["costs"][2]) % 7)
@@ -560,6 +586,10 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
     for rr in range(3, 3 + n):
         for cc in (6, 7, 8):
             cr.cell(rr, cc).fill = fill("FFF2CC")
+    sheets.input_cells(cr, f"F3:G{2 + n}", "whole", title="Pixel U / V", strict=False,
+                       prompt="Whole-number pixel column (U) or row (V) from the camera formulas.")
+    sheets.input_cells(cr, f"H3:H{2 + n}", "binary", title="Visible?", strict=False,
+                       prompt="1 if the crystal is visible on screen (NEAR ≤ D ≤ FAR and on the screen), else 0.")
     for nm, cc in (("VOX_X", 3), ("VOX_Y", 4), ("VOX_Z", 5), ("VOX_U", 6), ("VOX_V", 7), ("VOX_VIS", 8)):
         sheets.add_name(b.wb, nm, cr, f"${sheets.col(cc)}$3:${sheets.col(cc)}${2 + n}")
     cr.freeze_panes = "C3"
@@ -583,8 +613,10 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
         if editable:
             c.fill, c.border = fill("FFF2CC"), Border(left=side("BF8F00"), right=side("BF8F00"), top=side("BF8F00"), bottom=side("BF8F00"))
         sheets.add_name(b.wb, nm, vp, f"$C${rr}")
-    dv = DataValidation(type="decimal", operator="between", formula1="-360", formula2="360", allow_blank=False)
-    vp.add_data_validation(dv); dv.add("C3:C4")
+    sheets.input_cells(vp, "C3", "decimal", title="Yaw (degrees)", lo=-360, hi=360,
+                       prompt="Turn the camera left/right, in degrees: MOD(key + bearing, 360) for a lookout.")
+    sheets.input_cells(vp, "C4", "decimal", title="Pitch (degrees)", lo=-90, hi=90,
+                       prompt="Tilt the camera up/down, in degrees. The words hide between 5 and 25.")
     vp.cell(13, 2, "Visible").font = Font(bold=True)
     vp.cell(13, 3, "=SUM(VOX_VIS)")
     vp.cell(14, 2, "Tip: in Excel, Developer ▸ Insert ▸ Scroll Bar linked to C3 lets you orbit smoothly.") \

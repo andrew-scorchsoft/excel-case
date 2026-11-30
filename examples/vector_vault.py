@@ -113,20 +113,16 @@ def make_case(seed: int = 11, **kw) -> Case:
                  "Use fingerprints to measure how similar two titles are.",
                  "Replay MUSE's lazy search for visitor requests: nearest shelf first, then best item on that shelf.",
                  "Audit all 2,000 requests: total up what was handed out and count the visitors who got the wrong artifact."],
-        rules=["Fingerprint: lower-case the title and add one space at each end. Slide a 3-character "
-               "window along it. For each window, bucket = (CODE(c1)*1 + CODE(c2)*2 + CODE(c3)*3) MOD 16. "
-               "The fingerprint is the count of windows per bucket, buckets 0..15.",
-               "Library similarity = cosine = dot(a,b) / (|a| |b|).",
-               "Vault similarity = dot product (SUMPRODUCT) of two vectors. Ties always go to the lowest ID (for shelves, "
-               "artifacts and titles alike).",
-               "MUSE's search: the nearest shelf (Centroids sheet) by dot product, then the nearest artifact *on that "
-               "shelf* (Cluster column on the Vault sheet). The true nearest artifact may sit on another shelf. "
-               "MUSE's answer is what the visitor actually received."],
+        rules=["Ties always go to the lowest ID (for titles, shelves and artifacts alike)."],
         epilogue=("Your audit lands on the curator's desk. She reads it, sighs, and slides a file across: 'Next "
                   "door, the quarry bought a QUANTUM drill. It's worse than MUSE.' (See: Qubit Quarry.)"))
     case.ctx.data.update(d)
 
     l1 = case.level(1, "Hash it", "Apply the fingerprint rule to single windows and count windows.", points=45,
+                    rules=["Fingerprint rule: lower-case the title and add one space at each end. Slide a 3-character "
+                           "window along it, one character at a time.",
+                           "Each window lands in a bucket: (CODE(1st)×1 + CODE(2nd)×2 + CODE(3rd)×3) MOD 16, so "
+                           "buckets run 0–15."],
                     story_beat="The curator hands you a pencil: 'Before you touch MUSE, show me you can read like it does.'",
                     breadcrumb="Window by window works, but there are 400 cards in the catalogue. You'll need a machine for this.")
     l1.q("L1Q1", f"What bucket does the window 'emb' fall into?",
@@ -142,6 +138,7 @@ def make_case(seed: int = 11, **kw) -> Case:
     l2 = case.level(2, "Embed it", "Compute full fingerprints (16 counts) for titles on the Library sheet.\n\n"
                     "Tip: get one title right first (check it against the T000 example), then turn that working "
                     "into a LAMBDA and run it over all 400 titles with BYROW or MAKEARRAY.", points=95,
+                    rules=["A title's fingerprint = how many of its windows land in each bucket: 16 counts, buckets 0–15."],
                     story_beat="A whole title becomes 16 numbers. Two titles with similar letters get similar numbers. That's all MUSE 'knows'.",
                     breadcrumb="If titles are vectors, 'similar' is just geometry...")
     fp_check = lambda v: sum((b + 1) * x for b, x in enumerate(v))
@@ -162,6 +159,7 @@ def make_case(seed: int = 11, **kw) -> Case:
                                 f"columns: totals = {np.sum([emb(s) for s in c['titles']], axis=0).tolist()}."))
 
     l3 = case.level(3, "Compare it", "Measure cosine similarity between fingerprints.", points=145,
+                    rules=["Cosine similarity of two fingerprints a and b = SUMPRODUCT(a, b) / (√SUMSQ(a) × √SUMSQ(b))."],
                     story_beat="A visitor asks for 'something like T000'. Which card would a perfect librarian pick?",
                     breadcrumb="The curator nods. 'Good. Now go and see what MUSE actually does down in the vault.'")
     l3.q("L3Q1", "Cosine similarity of T001 and T002, rounded to 4 decimals?",
@@ -179,6 +177,9 @@ def make_case(seed: int = 11, **kw) -> Case:
     fixed_shelf = next(k for k in range(K) if k != int((q[QI] @ C.T).argmax()) and k != int((q[EX] @ C.T).argmax()))
     l4 = case.level(4, "Into the vault", "Find a request's nearest shelf (Centroids sheet), and count what a shelf "
                     "holds (Vault sheet).", points=170,
+                    rules=["In the vault, similarity = dot product (SUMPRODUCT) of the two 16-number vectors. Bigger = closer.",
+                           "A request's nearest shelf is the centroid (Centroids sheet) with the biggest dot product. "
+                           "Each artifact's shelf is in the Vault sheet's Cluster column."],
                     story_beat=f"Twenty thousand artifacts, a hundred shelves, and a robot that only ever checks one of them. "
                                f"Visitor {QID} is next in the queue.",
                     breadcrumb="Shelf found. Now: what does MUSE pull off it?")
@@ -195,6 +196,9 @@ def make_case(seed: int = 11, **kw) -> Case:
                      "in L4Q1 can't cost you twice.")
 
     l5 = case.level(5, "Engine room", "Replay MUSE's full search for one request.", points=200,
+                    rules=["MUSE's search: go to the request's nearest shelf, then hand over the artifact with the "
+                           "biggest dot product ON THAT SHELF. The truly nearest artifact may sit on another shelf; "
+                           "MUSE's answer is what the visitor actually received."],
                     story_beat=f"Visitor {QID} is at the desk, tapping their foot.",
                     breadcrumb="One down. 1,999 visitors in the queue. The complaints desk wants numbers by closing.")
     ivf = ivf_all

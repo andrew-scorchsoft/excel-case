@@ -216,39 +216,8 @@ def make_case(seed: int = 5) -> Case:
                  "Add up the championship points and predict the final standings.",
                  "PART B, the Commissioner's Cup: re-tune one racer's kart to make the season as balanced as possible."],
         rules=[
-            "Kart builds: every racer's kart has 10 build points split into Engine, Tyres and Body (each 1–8; Racers "
-            "sheet). Stats come from the build: top speed = 2 + INT(2 × Engine / 3); acceleration = 1 + INT(Body / 4); "
-            "grip = 1 + INT(Tyres / 2). (INT rounds down, so some extra points buy nothing.)",
-            "Time moves in ticks. Each racer has a distance d (cells travelled along their own route) and a speed v. In "
-            "every tick, ALL racers decide their new speed from the situation at the START of the tick, then all move at once.",
-            "Routes: the main loop runs through cells 0, 1, 2, … in order (cell 0 = start/finish). A shortcut leaves the "
-            "main loop at one cell and rejoins it at a later one; its cells are A1, A2, … in driving order. Anyone who "
-            "meets a shortcut's sign (Shortcuts sheet) ALWAYS takes it; everyone else stays on the main loop. So each "
-            "racer has a fixed lap route, and their lap length = the number of cells on it.",
-            "A racer is on cell number (d MOD their lap length) of their own route. At the start, grid slot 1 has d = 0, "
-            "slot 2 has d = −1, slot 3 has d = −2, … (lined up behind the line), and everyone has v = 0. A racer behind the "
-            "line sits on the last cells of their lap: d = −1 is cell L − 1 of their route, d = −2 is cell L − 2, and so on.",
-            "New speed, decided by the cell you are ON, checked in this order: (1) BOOST pad: speed = normal top "
-            "speed + 2 (slipstream doesn't add). (2) Otherwise ICE: speed doesn't change at all (no speeding up, no "
-            "slowing down, even on an icy corner). (3) Otherwise: v + acceleration, at most top speed (+1 if "
-            "slipstreaming); then SAND caps it at 2 and a CORNER caps it at grip + 1 (on a sandy corner both caps "
-            "apply, so the smaller wins). Then move forward that many cells along your route. Abilities change one "
-            "step: e.g. a Skater skips step (2) and is treated by step (3), corner cap included.",
-            "A corner is a cell where YOUR route turns (the direction you come in differs from the direction you leave). "
-            "So the cell where you turn into a shortcut is a corner for you, even if the main loop goes straight there; "
-            "and a main-loop turn that your route drives straight through (or skips) is not a corner for you.",
-            "Slipstream: if at the start of the tick another racer who is still racing is physically on one of the next "
-            "two cells of your route (the same cell on the map, whatever lap or route they are on), your top speed is "
-            "1 higher this tick. (Racers may share a cell.)",
-            "Lava ramp (Volcano Leap): if a Hopper's new speed on the ramp cell is 4 or more, they jump straight to the "
-            "landing cell instead of moving normally. Nobody else can jump.",
-            "Abilities: see the Racers sheet. Each changes exactly one rule above.",
-            f"A racer finishes on the first tick their d reaches {LAPS} × their lap length, and then leaves the track (no "
-            "more slipstream from them). Order: earlier tick first; same tick → further past the line first (larger "
-            f"d − {LAPS} × lap length); still tied → better grid slot first.",
-            f"Points: {', '.join(map(str, POINTS))} for 1st to 8th. Championship ties: more race wins first, then the "
-            "better Volcano Leap finish.",
-            "Finishing orders are written as the racers' initials in order, e.g. KTRBZIPM.",
+            "Tracks sheet: each track drawn cell by cell. Track data sheet: every cell's number, row, column and "
+            "surface. Racers sheet: each racer's kart build and special trick.",
         ],
         epilogue=("As the champion lifts the trophy, a hooded figure on a tortoise-drawn cart hands you an envelope: "
                   "'Next season: reverse grids, rain, and a racer who can drive backwards.'"))
@@ -256,6 +225,16 @@ def make_case(seed: int = 5) -> Case:
     order_fmt = "8 initials, e.g. KTRBZIPM"
 
     l1 = case.level(1, "Track walk", "Work out the stats, then find the corners, special surfaces and every racer's route.", points=80,
+                    rules=["Kart builds: 10 build points split into Engine, Tyres and Body (each 1–8). Top speed = 2 + "
+                           "INT(2 × Engine / 3); acceleration = 1 + INT(Body / 4); grip = 1 + INT(Tyres / 2). (INT rounds "
+                           "down, so some extra points buy nothing.)",
+                           "Routes: the main loop runs through cells 0, 1, 2, … (cell 0 = start/finish). A shortcut leaves "
+                           "the main loop at one cell and rejoins it later; its cells are A1, A2, … in driving order.",
+                           "Anyone who meets a shortcut's sign (Shortcuts sheet) ALWAYS takes it; everyone else stays on "
+                           "the main loop. So each racer has a fixed lap route; lap length = number of cells on it.",
+                           "A corner is a cell where YOUR route turns (direction in ≠ direction out). Turning into a "
+                           "shortcut is a corner for you even if the main loop goes straight there; a main-loop turn your "
+                           "route drives straight through (or skips) is not."],
                     story_beat="Every good predictor walks the tracks first. Where are the corners? Where is the sand? "
                                "And who is allowed through which shortcut?",
                     breadcrumb="Corners cap speed by grip, sand caps everyone. Time to see what that means for each racer.")
@@ -285,8 +264,19 @@ def make_case(seed: int = 5) -> Case:
                                      if any(sc.rule(x) for sc in glacier.shortcuts) else glacier.n)
                           for k, x in enumerate(RACERS))})
 
-    l2 = case.level(2, "Time trials", "Each racer drives 3 laps alone (no one else on track, so no slipstream), "
-                    "starting from d = 0, v = 0.", points=110,
+    l2 = case.level(2, "Time trials", "Each racer drives 3 laps alone (no one else on track), starting from "
+                    "d = 0, v = 0.", points=110,
+                    rules=["Time moves in ticks. Each racer has a distance d (cells travelled along their own route) and "
+                           "a speed v; they are on cell (d MOD lap length) of their route.",
+                           "New speed each tick, decided by the cell you are ON, in this order: (1) BOOST pad: speed = top "
+                           "speed + 2. (2) Otherwise ICE: speed doesn't change at all (even on an icy corner). (3) "
+                           "Otherwise: v + acceleration, at most top speed; then SAND caps it at 2 and a CORNER caps it at "
+                           "grip + 1 (on a sandy corner the smaller cap wins). Then move forward that many cells.",
+                           "Abilities (Racers sheet) each change exactly one step: e.g. a Skater skips step (2) and is "
+                           "treated by step (3), corner cap included.",
+                           "Lava ramp (Volcano Leap): if a Hopper's new speed on the ramp cell is 4 or more, they jump "
+                           "straight to the landing cell instead. Nobody else can jump.",
+                           f"You finish on the first tick your d reaches {LAPS} × your lap length."],
                     story_beat="Alone on the track, a racer's true pace shows. Who is quick on sand? Who loves corners?",
                     breadcrumb="Time trials are tidy. Races are not: put eight karts together and they start drafting.")
     tt_d, tt_v = time_trial(dune), time_trial(volcano)
@@ -315,7 +305,19 @@ def make_case(seed: int = 5) -> Case:
                 misreadings={name: (lambda kw: lambda c: "".join(race(track, RACERS, grids[k], LAPS, **kw).order))(kw)
                              for name, kw in MISTAKES[track.name].items()})
 
-    l3 = case.level(3, "Race 1: Dune Loop", f"Grid: {'-'.join(grids[0])} (slot 1 first).", points=140,
+    l3 = case.level(3, "Race 1: Dune Loop", f"Now all eight race together. Grid: {'-'.join(grids[0])} (slot 1 first).",
+                    points=140,
+                    rules=["Every tick, ALL racers decide their new speed from the situation at the START of the tick, "
+                           "then all move at once. Racers may share a cell.",
+                           "Start: grid slot 1 has d = 0, slot 2 d = −1, slot 3 d = −2, … (lined up behind the line), all "
+                           "with v = 0. d = −1 is cell L − 1 of your route, d = −2 is cell L − 2, and so on.",
+                           "Slipstream: if, at the start of the tick, another racer still racing is physically on one of "
+                           "the next two cells of your route (same map cell, whatever lap or route), your top speed is 1 "
+                           "higher this tick. It never adds to a boost.",
+                           f"A finished racer leaves the track (no more slipstream from them). Order: earlier tick first; "
+                           f"same tick → further past the line first (larger d − {LAPS} × lap length); still tied → better "
+                           "grid slot first.",
+                           "Write finishing orders as initials, e.g. KTRBZIPM."],
                     story_beat="Lights out on the dunes. Sand everywhere and eight karts nose to tail.",
                     breadcrumb="The Glacier Ring is next. On ice, nobody can brake.")
     race_q(l3, 0, dune)
@@ -326,6 +328,8 @@ def make_case(seed: int = 5) -> Case:
     race_q(l4, 1, glacier)
     l5 = case.level(5, "Race 3 & the title", f"Volcano Leap grid: {'-'.join(grids[2])}. Then add up the points from "
                     "all three races.", points=250,
+                    rules=[f"Points: {', '.join(map(str, POINTS))} for 1st to 8th in each race. Championship ties: more "
+                           "race wins first, then the better Volcano Leap finish."],
                     story_beat="Boost pads, a lava lake, one kangaroo with no fear, and the trophy on the line.",
                     breadcrumb="The trophy is lifted. Then the league calls: 'next season must be closer. Can you fix it?'")
     race_q(l5, 2, volcano, points=140)
@@ -347,9 +351,11 @@ def make_case(seed: int = 5) -> Case:
     table, zb = d["table"], BY[COMMISSIONED]
     bb, bspread, bcode = best_build(table)
     l6 = case.level(6, "Part B: the Commissioner's Cup",
-                    f"The league wants a closer season. As commissioner you may rebuild {zb.name}'s kart: any legal build "
-                    "(Engine + Tyres + Body = 10, each 1–8: 36 builds), same grids, everyone else unchanged. A build's "
-                    "SPREAD = the champion's points − last place's points over the three races.", points=250,
+                    f"Re-tune {zb.name}'s kart to make the season as close as possible.", points=250,
+                    rules=["Any legal build: Engine + Tyres + Body = 10, each 1–8 (36 builds). Same grids, everyone else "
+                           "unchanged.",
+                           "A build's SPREAD = the champion's points − last place's points over the three races.",
+                           "Stats decide who may take which shortcut, so a new build can change the racer's routes."],
                     story_beat=f"Fans are bored of runaway champions. {zb.name} {zb.icon} volunteers to be re-tuned. "
                                "Careful: stats decide who may take which shortcut, so a new build can change a route.",
                     breadcrumb="")
@@ -611,6 +617,8 @@ def build(seed: int = 5, outdir: str | Path = "out/grid_prix"):
     n = len(LEGAL)
     for rr in range(4, 4 + n):
         cm.cell(rr, 5).fill = fill("FFF2CC")
+    sheets.input_cells(cm, f"E4:E{3 + n}", "whole", title="Spread", lo=0, hi=27,
+                       prompt="Champion's points minus last place's points over the three races, with this build.")
     E, T, S = f"$B$4:$B${3 + n}", f"$C$4:$C${3 + n}", f"$E$4:$E${3 + n}"
     top, left = 4, 9
     cm.cell(top - 2, left, "Balance landscape: rows = Engine, columns = Tyres (Body = 10 − Engine − Tyres). "

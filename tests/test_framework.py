@@ -314,9 +314,9 @@ def test_format_hints_and_story_rendered(tmp_path):
     from openpyxl import load_workbook
     b, paths = build_tiny(tmp_path)
     text = [str(c.value) for row in load_workbook(paths["player"])["Case"].iter_rows() for c in row if c.value]
-    assert "whole number" in text and "text (any case)" in text
+    assert "whole number" in text and any("(any case)" in t for t in text)
     assert any(t.startswith("Your mission") for t in text) and any(t.startswith("➜") for t in text)
-    assert any(t.startswith("What to do:") for t in text)
+    assert any(t.startswith("TASK ▸") for t in text) and any(t.startswith("▶  START HERE") for t in text)
 
 
 # ---- panel fixes & the Irreducible Tower --------------------------------------------------
@@ -539,3 +539,43 @@ def test_internal_links_use_location():
 def test_accounting_parentheses_with_sign_rejected():
     from excelcase.validate import _to_number
     assert _to_number("(11613)") == -11613 and _to_number("(-11613)") is None
+
+
+def test_verify_digest_separates_answers_and_hides_key(tmp_path):
+    import json
+    from excelcase.model import Question, answer_digest
+    q_num = Question("Q1", "x", lambda c: 1)
+    q_dec = Question("Q2", "x", lambda c: 1, tolerance=0.00006)
+    q_txt = Question("Q3", "x", lambda c: "A", answer_type="text")
+    assert answer_digest(q_num, 1831, "s") != answer_digest(q_num, 1832, "s")
+    assert answer_digest(q_num, 1831, "s") != answer_digest(q_num, 1831, "t")          # salted
+    assert answer_digest(q_dec, -0.0901, "s") != answer_digest(q_dec, 0.0901, "s")
+    assert answer_digest(q_txt, "TKIMRBPZ", "s") == answer_digest(q_txt, "t-k-i-m-r-b-p-z", "s")
+    assert answer_digest(q_txt, "TKIMRBPZ", "s") != answer_digest(q_txt, "KTIMRBPZ", "s")
+    b, paths = build_tiny(tmp_path)
+    from openpyxl import load_workbook
+    ws = load_workbook(paths["player"])["Case"]
+    formulas = " ".join(str(c.value) for row in ws.iter_rows() for c in row if isinstance(c.value, str))
+    assert "✔ correct" in formulas and ws.protection.sheet
+    for spec in json.loads(paths["key"].read_text())["answers"].values():
+        assert f'={spec["answer"]},' not in formulas            # the answer itself never appears
+
+
+def test_clock_question_grades_departure_and_lateness(tmp_path):
+    from openpyxl import load_workbook
+    c = Case("Clock", seed=1, mission=["m"], story="s", hook="h")
+    lv = c.level(1, "L", "d", story_beat="b", breadcrumb="x")
+    lv.q("Q1", "warm", lambda ctx: 5, answer_space=1000)
+    lv.q("Q2", "arrive", lambda ctx: 1010, dynamic=dict(param="D", prompt="your D", default=10,
+                                                       table={D: 1000 + D for D in range(20)}))
+    for n in (2, 3):
+        c.level(n, f"L{n}", "d", story_beat="b", breadcrumb="x").q(f"Q{n}1", "p", lambda ctx: 4321)
+    b = CaseBuilder(c)
+    paths = b.save(tmp_path / "clock.xlsx")
+    wb = load_workbook(paths["player"]); ws = wb["Case"]
+    ws[b.param_cells["Q2"]].value = 7
+    ws[b.answer_cells["Q2"]].value = 1007
+    wb.save(tmp_path / "sub.xlsx")
+    assert validate.grade(tmp_path / "sub.xlsx", paths["key"]).per_question["Q2"]["correct"]
+    assert validate.grade(tmp_path / "sub.xlsx", paths["key"], submitted_minute=7).per_question["Q2"]["correct"]
+    assert not validate.grade(tmp_path / "sub.xlsx", paths["key"], submitted_minute=8).per_question["Q2"]["correct"]

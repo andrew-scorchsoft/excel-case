@@ -215,26 +215,20 @@ def make_case(seed: int = 3) -> Case:
                 epilogue=("BERTHA-Q powers down with a contented beep. In her logs, one line stands out: "
                           "'NEXT JOB: The Hollow Mountain. Crystal survey requested by S. Cove.'"),
                 rules=[
-                    "Qubit k is bit k of the basis index (qubit 0 = least significant bit). Index 6 = |00110⟩ "
-                    "means q1 = q2 = 1.",
-                    "Start state: amplitude 1 at index 0, all others 0.",
-                    "Single-qubit gate [[a,b],[c,d]] on qubit t: for each index i whose bit t is 0, let j = i + 2^t; "
-                    "then new(i) = a·old(i) + b·old(j) and new(j) = c·old(i) + d·old(j).",
-                    "H = [[s, s],[s, −s]] with s = 1/√2.   X = [[0,1],[1,0]].   Z = [[1,0],[0,−1]].   "
-                    "RY(θ) = [[cos θ/2, −sin θ/2],[sin θ/2, cos θ/2]] with θ in degrees (Angle column).",
-                    "CNOT(control c, target t): new(i) = old(i XOR 2^t) for every index i whose bit c is 1. "
-                    "Other amplitudes are unchanged.",
-                    "CZ(c, t): negate the amplitude of every index where bits c and t are both 1.",
-                    "SWAP(c, t): new(i) = old(i with bits c and t exchanged).",
-                    "MCZ on qubits q0…q(k): negate every index whose bits 0…k are all 1. ORACLE: negate the amplitude of every "
-                    "marked index (Grover sheet).",
-                    "Answers rounded to 4 decimals are accepted within ±0.00006. Ties go to the lowest index."])
+                    "BERTHA's state is a list of 32 numbers (amplitudes), one per basis index 0–31. Qubit k is bit k "
+                    "of the index (qubit 0 = least significant bit): index 6 = |00110⟩ means q1 = q2 = 1.",
+                    "Start: amplitude 1 at index 0, all others 0. The Circuit sheet lists the gates (steps) in order.",
+                    "Ties go to the lowest index."])
     case.ctx.data.update(d)
 
     K2 = d["k2"]
     CK = next(k for k in (12, 13, 14, 11) if abs(k - K2) > 1)          # checkpoints never sit on/next to K2 (leak)
     CK2 = next(k for k in (24, 25, 23, 26) if abs(k - K2) > 1)
     l1 = case.level(1, "Wiring", "Follow steps 1–8 (only X, CNOT and SWAP), which simply move BERTHA between basis indices.",
+                    rules=["X on qubit t flips bit t of the index: amplitude moves from i to i XOR 2^t.",
+                           "CNOT(control c, target t): for every index whose bit c is 1, flip bit t (new(i) = old(i XOR "
+                           "2^t)). Other amplitudes are unchanged.",
+                           "SWAP(c, t): new(i) = old(i with bits c and t exchanged)."],
                     points=60,
                     story_beat="Warm-up: BERTHA's first eight steps are plain old bit-flips. No quantum weirdness yet.",
                     breadcrumb="Step 9 on the printout reads 'H'. The engineers' sticky note says: 'here be dragons'.")
@@ -258,6 +252,11 @@ def make_case(seed: int = 3) -> Case:
     l2 = case.level(2, "Superposition", f"Run the circuit up to step {K2} and find which indices are 'alive' (non-zero). "
                     "This is where you build your simulator: one formula pattern per gate type, applied one row "
                     "(step) at a time. Everything after this reuses it.", points=200,
+                    rules=["Single-qubit gate [[a,b],[c,d]] on qubit t: for each index i whose bit t is 0, let j = i + "
+                           "2^t; then new(i) = a·old(i) + b·old(j) and new(j) = c·old(i) + d·old(j).",
+                           "H = [[s, s],[s, −s]] with s = 1/√2.   X = [[0,1],[1,0]].   Z = [[1,0],[0,−1]].   "
+                           "RY(θ) = [[cos θ/2, −sin θ/2],[sin θ/2, cos θ/2]] with θ in degrees (Angle column).",
+                           "CZ(c, t): negate the amplitude of every index where bits c and t are both 1."],
                     story_beat="Each H gate splits BERTHA's attention in two. She is now, technically, digging in several places at once.",
                     breadcrumb="Some amplitudes on your sheet have turned negative. That's not a bug. Probably.")
     l2.q("L2Q1", f"After step {K2}, add up the indices of every basis state with a non-zero amplitude.", lambda c: alive(K2),
@@ -272,6 +271,7 @@ def make_case(seed: int = 3) -> Case:
                            '{1,0;0,1}*COS(h)+{0,-1;1,0}*SIN(h)),0), ... ))'))
 
     l3 = case.level(3, "Interference", "Run the whole circuit and report one amplitude, sign included.", points=200,
+                    rules=["Decimal answers: give 4 decimal places (accepted within ±0.00006). Keep the minus sign."],
                     story_beat="Positive and negative amplitudes cancel like waves, which is how BERTHA rules out bad dig sites.",
                     breadcrumb="The amplitudes are set. Time to see what BERTHA would actually do if you pressed 'measure'.")
     l3.q("L3Q1", f"After the full circuit, what is the amplitude of index {d['amp_probe']}? (4 dp, keep the sign)",
@@ -305,11 +305,14 @@ def make_case(seed: int = 3) -> Case:
                       "qubit order reversed": lambda c: round(float(sum(rev(i) * p for i, p in enumerate(probs))), 4)})
 
     l5 = case.level(5, "Grover's search",
-                    f"Grover sheet: {G_Q} qubits ({2 ** G_Q:,} amplitudes). Start from index 0 and apply H to all {G_Q} "
-                    "qubits, then repeat the listed round r times. BERTHA has 16 drill heads: qubits "
-                    f"q{G_D}–q{G_Q - 1} say which head a seam belongs to, and her amplifier (the H/X/MCZ part of a "
-                    f"round) works inside a head, on qubits q0–q{G_D - 1} only. Success = total probability of the "
-                    "marked (gem) indices. A seam's drill head is INT(index / 65,536).",
+                    f"Predict how likely BERTHA's {G_Q}-qubit dig plan (Grover sheet) is to hit a gem after r rounds.",
+                    rules=[f"Start from index 0 and apply H to all {G_Q} qubits ({2 ** G_Q:,} amplitudes), then repeat "
+                           "the round listed on the Grover sheet r times.",
+                           "ORACLE: negate the amplitude of every marked (gem) index. MCZ on qubits q0…q(k): negate "
+                           "every index whose bits 0…k are all 1.",
+                           f"BERTHA has 16 drill heads: a seam's head is INT(index / 65,536) (qubits q{G_D}–q{G_Q - 1}). "
+                           f"Her amplifier (the H/X/MCZ part of a round) works inside a head, on q0–q{G_D - 1} only.",
+                           "Success = total probability of the marked indices."],
                     points=320,
                     story_beat="Each 'amplify' round nudges probability from rock towards gems. Too few and BERTHA "
                                "digs rubble. Too many and the gems fade back into rock. Taped to the Grover sheet is "

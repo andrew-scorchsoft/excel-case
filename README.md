@@ -115,6 +115,21 @@ Generators retry seeds until the data tests the rules.
   position-weighted sum over letters *and* digits (IDs like A01234 and binary strings are covered). Because a
   visible check is also an oracle against our own traps, `CaseBuilder` leaves lights out of event builds
   (secret seed); pass `practice=True/False` to override.
+- **Start here box:** the 30-second version at the top of every Case sheet (goal, how it works, how to answer,
+  how to check, the data, jump links to each level). Every level opens with a bold **TASK ▸** line. Set a one-
+  sentence `Case.objective` for the goal line.
+- **Just-in-time rules:** `Case.rules` holds only what every level needs; each `Level(rules=[...])` lists the rules
+  that level introduces, shown as "New in this level" under its TASK line. Story, cast, glossary and scoring sit
+  in a collapsed "More about this case" section, so a player reaches Level 1 after about 100 words. The validator
+  warns when rules are front-loaded or a TASK line runs long.
+- **Answer checks and live score (practice builds):** a ✔ / ✘ under every answer and a "Confirmed score" line.
+  The sheet stores only a salted fingerprint (`model.answer_digest`), so the answer is never written anywhere,
+  and the check formulas are hidden behind sheet protection. This stops anyone *looking* for answers, not anyone
+  *scripting* guesses: a determined player can try candidates one at a time. That is why event builds leave the
+  checks out (`CaseBuilder(..., verify=False)` is the default there) and use the external grader.
+- **Clock questions:** `Question(dynamic=dict(param, prompt, default, table))` adds a player-chosen input (e.g.
+  departure minute D). The key stores the answer for every D, and `validate.grade(..., submitted_minute=m)`
+  also rejects a D earlier than the minute the file was handed in (Shipwreck Cove's live tide).
 - **Par times** in every level banner, a live **progress meter**, a clickable **sheet list** with ↩
   back-links, plus a **cast** and **glossary** (`Case.cast`, `Case.glossary`).
 - **Season codex:** `Case.codex` turns one answer per case into a letter (decimals enter as answer × 10^dp).
@@ -130,7 +145,9 @@ this repository. For competition:
    small practice seeds, and `full_check` makes that an error for event builds. Event builds also drop the
    plausibility lights (see above).
 2. Keep event generators private. With the public generator a player could run the solvers on their own data.
-3. Distribute only the player `.xlsx`. The grader reads the fixed answer cells recorded in the key (it can't be
+3. Shipwreck Cove's live tide needs the organiser to type the event start time on its Live Tide sheet (or tell
+   players to), and to note the minute each file is handed in: grade with `submitted_minute=`.
+4. Distribute only the player `.xlsx`. The grader reads the fixed answer cells recorded in the key (it can't be
    redirected by renamed names) and survives hostile files. Run any formula recalculation sandboxed and offline.
 
 ## Known limits

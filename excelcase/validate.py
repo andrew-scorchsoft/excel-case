@@ -154,6 +154,16 @@ def validate_case(case: Case, event: bool = False) -> Report:
             rep.add("warning", "no-story-beat", f"level {lv.number} has no story beat")
         if not lv.bonus and lv is not last_ladder and not lv.breadcrumb:
             rep.add("warning", "no-breadcrumb", f"level {lv.number} has no breadcrumb leading to the next")
+    # reading load: get players to Level 1 fast; teach each rule when it is first needed
+    upfront = sum(len(x) for x in case.rules) + sum(len(x) for x in case.mission)
+    if upfront > 1100:
+        rep.add("warning", "front-loaded", f"{upfront} characters of mission and rules before Level 1: move rules "
+                "into the level that first needs them (Level.rules)")
+    for lv in case.levels:
+        first = lv.description.strip().split("\n\n")[0] if lv.description else ""
+        if len(first) > 260:
+            rep.add("warning", "long-task", f"level {lv.number}'s TASK line is {len(first)} characters: keep it to "
+                    "one short sentence and put the details in Level.rules")
     pars = [lv.par_minutes for lv in case.levels if not lv.bonus]
     if case.time_limit_minutes and all(p is not None for p in pars) and sum(pars) > case.time_limit_minutes:
         rep.add("warning", "par-over-limit", f"level pars add up to {sum(pars):g} min but the limit is "
@@ -300,12 +310,23 @@ def validate_workbook(player_path: str | Path, key_path: str | Path | None = Non
             v = wb[sheet][coord.replace("$", "")].value
             if v not in (None, ""):
                 rep.add("error", "answer-leak", f"{nm} ({sheet}!{coord}) is pre-filled with {v!r}")
+            cell = wb[sheet][coord.replace("$", "")]
+            want_text = spec.get("answer_type") == "text"
+            if want_text and cell.number_format != "@":
+                rep.add("error", "input-format", f"{nm} is a text answer but its box is formatted {cell.number_format!r} "
+                        "(Excel would eat leading zeros, e.g. 01101110)")
+            if not want_text and cell.number_format in ("General", "@"):
+                rep.add("error", "input-format", f"{nm} is a number but its box is formatted {cell.number_format!r} "
+                        "(long answers would show as 2.35E+14; decimals would not show their places)")
+            if not any(coord.replace("$", "") in str(dv.sqref) for dv in wb[sheet].data_validations.dataValidation):
+                rep.add("warning", "input-validation", f"{nm} has no data validation / input prompt")
     # clarity: every "<Name> sheet" the player is told about must exist in *their* file
     import re as _re
     case_text = " ".join(str(c.value) for row in wb.worksheets[0].iter_rows() for c in row if isinstance(c.value, str))
     names_lower = {n.lower() for n in wb.sheetnames}
     for m in set(_re.findall(r"\b([A-Z][A-Za-z]+) sheet", case_text)):
-        if m.lower() not in names_lower and m.lower() not in ("the", "each", "this", "every", "any", "a"):
+        multi = any(n.endswith(" " + m.lower()) and n in case_text.lower() for n in names_lower)  # e.g. "Live Tide"
+        if m.lower() not in names_lower and not multi and m.lower() not in ("the", "each", "this", "every", "any", "a"):
             rep.add("error", "dangling-sheet-reference", f"case text mentions the '{m}' sheet, which the player file lacks")
     # leak scan: distinctive text answers should not appear verbatim in the player file
     distinctive = {qid: str(s["answer"]) for qid, s in key.items()
@@ -475,15 +496,34 @@ def read_answers(path: str | Path, recalc_if_needed: bool = True, cells: dict[st
     return out
 
 
-def grade(submission: str | Path, key_path: str | Path) -> GradeResult:
+def grade(submission: str | Path, key_path: str | Path, submitted_minute: int | None = None) -> GradeResult:
+    """Grade a submission. Clock-dependent questions (key spec has "dynamic") read the player's chosen parameter
+    (e.g. departure minute D) and look up the expected answer for it; with ``submitted_minute`` (event minute
+    at which the organiser received the file) the choice must also obey the rule D ≥ submitted_minute."""
     doc = json.loads(Path(key_path).read_text())
     key = doc["answers"]
-    got = read_answers(submission, cells=doc.get("meta", {}).get("answer_cells"))
+    meta = doc.get("meta", {})
+    cells = dict(meta.get("answer_cells") or {})
+    for qid, ref in (meta.get("param_cells") or {}).items():
+        cells[f"PARAM_{qid}"] = ref
+    got = read_answers(submission, cells=cells or None)
     per, score, max_score = {}, 0, 0
     for qid, spec in key.items():
-        ok = answers_match(spec["answer"], got.get(qid), spec["answer_type"], spec["tolerance"],
-                           spec["case_sensitive"])
-        per[qid] = dict(correct=ok, got=got.get(qid), expected=spec["answer"], points=spec["points"])
+        expected = spec["answer"]
+        extra = {}
+        if spec.get("dynamic"):
+            dyn, prm = spec["dynamic"], _to_number(got.get(f"PARAM_{qid}"))
+            ok_param = prm is not None and float(prm).is_integer() and str(int(prm)) in dyn["table"]
+            if ok_param and submitted_minute is not None and int(prm) < submitted_minute:
+                ok_param = False
+                extra["late"] = True
+            expected = dyn["table"][str(int(prm))] if ok_param else None
+            extra[dyn["param"]] = got.get(f"PARAM_{qid}")
+            ok = ok_param and answers_match(expected, got.get(qid), spec["answer_type"], spec["tolerance"],
+                                            spec["case_sensitive"])
+        else:
+            ok = answers_match(expected, got.get(qid), spec["answer_type"], spec["tolerance"], spec["case_sensitive"])
+        per[qid] = dict(correct=ok, got=got.get(qid), expected=expected, points=spec["points"], **extra)
         if not spec.get("bonus"):
             max_score += spec["points"]
         score += spec["points"] if ok else 0
