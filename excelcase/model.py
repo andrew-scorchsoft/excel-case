@@ -48,6 +48,7 @@ class Question:
     misreadings: dict[str, Callable[["CaseContext"], Any]] = field(default_factory=dict)
     # plausibility light next to the answer: None = automatic (whole numbers / long text with big answer spaces)
     sanity: bool | None = None
+    dynamic: dict | None = None               # answer depends on a player-chosen value (see Shipwreck's live tide)
     solution_formula: str | None = None       # display-only formula for the solution (may use LAMBDA/LET etc.)
 
     def solve(self, ctx: "CaseContext") -> Any:
@@ -128,6 +129,7 @@ class Case:
     story: str = ""
     rules: list[str] = field(default_factory=list)
     hook: str = ""                            # one irresistible line: why should I care?
+    objective: str = ""                       # ONE plain sentence for skimmers: what am I actually computing?
     mission: list[str] = field(default_factory=list)   # plain-language "what you must do", no puzzles here
     epilogue: str = ""                        # teaser after the last level (sequel, twist, next case)
     cast: list[tuple[str, str, str]] = field(default_factory=list)    # (icon, name, one-line role)
@@ -184,6 +186,10 @@ class Case:
                 key[q.id] = dict(level=lv.number, bonus=lv.bonus, answer=q.solve(self.ctx),
                                  answer_type=q.answer_type, points=q.points,
                                  tolerance=q.tolerance, case_sensitive=q.case_sensitive)
+                if q.dynamic:
+                    key[q.id]["dynamic"] = dict(param=q.dynamic["param"], default=q.dynamic["default"],
+                                                table={str(k): v for k, v in q.dynamic["table"].items()},
+                                                rule=q.dynamic.get("rule", ""))
         return key
 
 
@@ -207,6 +213,73 @@ def light_modulus(answer: Any, misreadings) -> int | None:
         if all((w - key) % m for w in wrong):
             return m
     return None
+
+
+# ---- answer verification (practice builds) ---------------------------------------------------------
+# A salted, non-reversible fingerprint the workbook can compute with ordinary formulas. The sheet stores only
+# the fingerprint, so the answer is never written anywhere in the file. (Anyone who scripts the formula can still
+# try candidates one by one: that is why event builds leave verification out and use the external grader.)
+VERIFY_P = 29_999_999          # prime; every intermediate stays below 2^53 so Excel computes it exactly
+
+
+def _is_prime(n: int) -> bool:
+    return n > 1 and all(n % k for k in range(2, int(n ** 0.5) + 1))
+
+
+assert _is_prime(VERIFY_P)
+
+
+def verify_salts(case_salt: str, qid: str) -> tuple[int, int, int, int]:
+    import hashlib
+    h = hashlib.sha256(f"{case_salt}|{qid}".encode()).digest()
+    n = lambda a, b: int.from_bytes(h[a:b], "big")
+    return 1 + n(0, 4) % 997, 1 + n(4, 8) % (VERIFY_P - 2), n(8, 12) % VERIFY_P, n(12, 16) % VERIFY_P
+
+
+def verify_dp(q: "Question") -> int:
+    return codex_scale(q).bit_length() and len(str(codex_scale(q))) - 1
+
+
+def canonical_answer(q: "Question", answer: Any) -> str:
+    """The string the workbook fingerprints. Numbers: rounded to the question's decimals (half away from zero,
+    like Excel's ROUND) and written like TEXT(x, "0.0000"). Text: upper-case letters and digits only."""
+    if q.answer_type == "number":
+        from decimal import Decimal, ROUND_HALF_UP
+        dp = verify_dp(q)
+        x = Decimal(str(answer)).quantize(Decimal(1).scaleb(-dp), rounding=ROUND_HALF_UP)
+        if x == 0:
+            x = abs(x)
+        return f"{x:.{dp}f}"
+    return "".join(ch for ch in str(answer).upper() if ch.isdigit() or "A" <= ch <= "Z")
+
+
+def _char_value(ch: str) -> int:
+    if ch.isdigit():
+        return ord(ch) - 47
+    if "A" <= ch <= "Z":
+        return ord(ch) - 54
+    return {"-": 37, ".": 38}[ch]
+
+
+def number_key(q: "Question", answer: Any) -> tuple[int, int]:
+    """(N, negative) with N = |answer| × 10^dp rounded half away from zero (Excel ROUND)."""
+    from decimal import Decimal, ROUND_HALF_UP
+    x = Decimal(str(answer)) * (10 ** verify_dp(q))
+    n = int(abs(x).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return n, int(x < 0 and n > 0)
+
+
+def answer_digest(q: "Question", answer: Any, case_salt: str) -> int:
+    """Numbers are fingerprinted arithmetically (no TEXT(): its format codes depend on the Excel locale)."""
+    s1, k, s2, s3 = verify_salts(case_salt, q.id)
+    if q.answer_type == "number":
+        n, neg = number_key(q, answer)
+        a, b = divmod(n, 10 ** 7)
+        h = a * k + b * ((k * s1) % VERIFY_P) + neg * 7919
+    else:
+        c = canonical_answer(q, answer)
+        h = sum(_char_value(ch) * (((i + 1 + s1) ** 2 * k) % VERIFY_P) for i, ch in enumerate(c))
+    return (((h + s2) % VERIFY_P) ** 2 + s3) % VERIFY_P
 
 
 def codex_scale(q: "Question") -> int:

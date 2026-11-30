@@ -52,7 +52,7 @@ def write_paragraph(ws: Worksheet, row: int, column: int, text: str, width_cols:
     apply(cell, **(style or DEFAULT_THEME.body()))
     if chars_per_line is None:
         total_w = sum((ws.column_dimensions[col(c)].width or 8.43) for c in range(column, column + width_cols))
-        chars_per_line = max(int(total_w * 1.0), 10)
+        chars_per_line = max(int(total_w * 0.9), 10)   # err tall: clipped text is worse
         f = (style or {}).get("font")
         if f is not None and (f.b or (f.sz or 11) > 11):       # bold / large text is wider
             chars_per_line = max(int(chars_per_line * 0.85 * 11 / (f.sz or 11)), 10)

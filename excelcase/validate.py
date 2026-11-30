@@ -305,7 +305,8 @@ def validate_workbook(player_path: str | Path, key_path: str | Path | None = Non
     case_text = " ".join(str(c.value) for row in wb.worksheets[0].iter_rows() for c in row if isinstance(c.value, str))
     names_lower = {n.lower() for n in wb.sheetnames}
     for m in set(_re.findall(r"\b([A-Z][A-Za-z]+) sheet", case_text)):
-        if m.lower() not in names_lower and m.lower() not in ("the", "each", "this", "every", "any", "a"):
+        multi = any(n.endswith(" " + m.lower()) and n in case_text.lower() for n in names_lower)  # e.g. "Live Tide"
+        if m.lower() not in names_lower and not multi and m.lower() not in ("the", "each", "this", "every", "any", "a"):
             rep.add("error", "dangling-sheet-reference", f"case text mentions the '{m}' sheet, which the player file lacks")
     # leak scan: distinctive text answers should not appear verbatim in the player file
     distinctive = {qid: str(s["answer"]) for qid, s in key.items()
@@ -475,15 +476,34 @@ def read_answers(path: str | Path, recalc_if_needed: bool = True, cells: dict[st
     return out
 
 
-def grade(submission: str | Path, key_path: str | Path) -> GradeResult:
+def grade(submission: str | Path, key_path: str | Path, submitted_minute: int | None = None) -> GradeResult:
+    """Grade a submission. Clock-dependent questions (key spec has "dynamic") read the player's chosen parameter
+    (e.g. departure minute D) and look up the expected answer for it; with ``submitted_minute`` (event minute
+    at which the organiser received the file) the choice must also obey the rule D ≥ submitted_minute."""
     doc = json.loads(Path(key_path).read_text())
     key = doc["answers"]
-    got = read_answers(submission, cells=doc.get("meta", {}).get("answer_cells"))
+    meta = doc.get("meta", {})
+    cells = dict(meta.get("answer_cells") or {})
+    for qid, ref in (meta.get("param_cells") or {}).items():
+        cells[f"PARAM_{qid}"] = ref
+    got = read_answers(submission, cells=cells or None)
     per, score, max_score = {}, 0, 0
     for qid, spec in key.items():
-        ok = answers_match(spec["answer"], got.get(qid), spec["answer_type"], spec["tolerance"],
-                           spec["case_sensitive"])
-        per[qid] = dict(correct=ok, got=got.get(qid), expected=spec["answer"], points=spec["points"])
+        expected = spec["answer"]
+        extra = {}
+        if spec.get("dynamic"):
+            dyn, prm = spec["dynamic"], _to_number(got.get(f"PARAM_{qid}"))
+            ok_param = prm is not None and float(prm).is_integer() and str(int(prm)) in dyn["table"]
+            if ok_param and submitted_minute is not None and int(prm) < submitted_minute:
+                ok_param = False
+                extra["late"] = True
+            expected = dyn["table"][str(int(prm))] if ok_param else None
+            extra[dyn["param"]] = got.get(f"PARAM_{qid}")
+            ok = ok_param and answers_match(expected, got.get(qid), spec["answer_type"], spec["tolerance"],
+                                            spec["case_sensitive"])
+        else:
+            ok = answers_match(expected, got.get(qid), spec["answer_type"], spec["tolerance"], spec["case_sensitive"])
+        per[qid] = dict(correct=ok, got=got.get(qid), expected=expected, points=spec["points"], **extra)
         if not spec.get("bonus"):
             max_score += spec["points"]
         score += spec["points"] if ok else 0

@@ -134,11 +134,107 @@ def tide_path(d, goal):
     return path[::-1]
 
 
+# ---- Level 6: the LIVE tide (follows the real event clock) -------------------------------------------
+LIVE_PERIOD = 35                      # water height repeats every 35 minutes (5 × 7)
+LIVE_WINDOW = 180                     # departure minutes the key covers (a 3-hour event)
+
+
+def depth_map(d) -> list[list[int]]:
+    """Depth of each water square = steps (through water) to the nearest dry square, capped at 3. Deep water D = 9."""
+    from collections import deque
+    g = d["grid"]
+    dep = [[0] * COLS for _ in range(ROWS)]
+    q = deque()
+    for i in range(ROWS):
+        for j in range(COLS):
+            if g[i][j] in ("W", "D"):
+                dep[i][j] = None
+                if any(0 <= i + a < ROWS and 0 <= j + b < COLS and g[i + a][j + b] not in ("W", "D")
+                       for a, b in gen.DIRS.values()):
+                    dep[i][j] = 1
+                    q.append((i, j))
+    while q:
+        i, j = q.popleft()
+        for a, b in gen.DIRS.values():
+            x, y = i + a, j + b
+            if 0 <= x < ROWS and 0 <= y < COLS and dep[x][y] is None:
+                dep[x][y] = dep[i][j] + 1
+                q.append((x, y))
+    return [[9 if g[i][j] == "D" else min(3, dep[i][j] or 3) if g[i][j] == "W" else 0 for j in range(COLS)]
+            for i in range(ROWS)]
+
+
+def live_height(d, m: int) -> int:
+    return d["tideA"][m % 5] + d["tideB"][m % 7]
+
+
+def live_ok(d, dep, i, j, m) -> bool:
+    v = d["grid"][i][j]
+    if v in ("M", "D"):
+        return False
+    if v == "W":
+        return dep[i][j] <= 3 - live_height(d, m)
+    return True
+
+
+def live_first(d, D: int, dep=None, horizon: int = 400) -> dict:
+    """{square: earliest event minute you can stand on it}, leaving ▶ at minute D. Steps or waits take one minute
+    each; after every minute you must be on a walkable square. Time-expanded BFS over (square, minute MOD 35)."""
+    dep = dep or depth_map(d)
+    seen = {(*d["start"], D % LIVE_PERIOD)}
+    frontier, m, first = [d["start"]], D, {d["start"]: D}
+    while frontier and m < D + horizon and len(seen) < ROWS * COLS * LIVE_PERIOD:
+        m += 1
+        nxt = []
+        for i, j in frontier:
+            for a, b in ((0, 0), *gen.DIRS.values()):
+                x, y = i + a, j + b
+                if 0 <= x < ROWS and 0 <= y < COLS and live_ok(d, dep, x, y, m) and (x, y, m % LIVE_PERIOD) not in seen:
+                    seen.add((x, y, m % LIVE_PERIOD)); nxt.append((x, y))
+                    first.setdefault((x, y), m)
+        frontier = nxt
+    return first
+
+
+def live_arrival(d, D: int, dep=None) -> int | None:
+    return live_first(d, D, dep).get(d["castle"])
+
+
+def live_checksum(d, D: int, dep=None) -> int:
+    """Castle arrival minute + earliest minute at every gem (unreachable gems count 0)."""
+    f = live_first(d, D, dep)
+    return f.get(d["castle"], 0) + sum(f.get(g, 0) for g in d["gems"])
+
+
+def choose_live_tide(d, seed: int) -> None:
+    """Pick the two tide tables so the departure minute genuinely matters (travel time varies with D)."""
+    r = gen.rng(seed * 31 + 7)
+    dep = depth_map(d)
+    for _ in range(300):
+        d["tideA"] = [r.choice([0, 1]) for _ in range(5)]
+        d["tideB"] = [r.choice([0, 1, 2]) for _ in range(7)]
+        hs = [live_height(d, m) for m in range(LIVE_PERIOD)]
+        if min(hs) != 0 or max(hs) != 3:
+            continue
+        travel = [live_arrival(d, D, dep) for D in range(LIVE_PERIOD)]
+        if None in travel:
+            continue
+        travel = [t - D for D, t in enumerate(travel)]
+        sums = {live_checksum(d, D, dep) for D in range(LIVE_PERIOD)}
+        if len(set(travel)) >= 5 and max(travel) - min(travel) >= 6 and len(sums) >= LIVE_PERIOD - 3:
+            d["live_travel"] = travel
+            return
+    raise RuntimeError("no live tide makes the departure minute matter")
+
+
 def make_case(seed: int = 7) -> Case:
     d = generate(seed)
+    choose_live_tide(d, seed)
     case = Case(
         title="Shipwreck Cove", tagline="Chart the island. Find the gems. Reach the castle.",
-        seed=seed,
+        seed=seed, time_limit_minutes=45,
+        objective="Read the island map, replay your old log to see where you went, then work out the fastest way to "
+                  "the castle while the tide rises and falls (in the last level, with the real clock).",
         hook="You wake on a beach with no memory, holding a soggy log in your own handwriting. "
              "Apparently you've been here before.",
         story=("The storm took the ship, the crew and most of your memory. It left you a map and a captain's log, "
@@ -241,7 +337,8 @@ def make_case(seed: int = 7) -> Case:
                     "Tip: the tide makes time part of where you are. The same square at a different point of the "
                     "4-step cycle (step MOD 4) is a different situation, so search over (square, step MOD 4).",
                     story_beat="The tide rolls in and out with every step you take. Shallow water is a road one moment "
-                               "and a trap the next.")
+                               "and a trap the next.",
+                    breadcrumb="Then the clock on the castle tower starts to chime, and the sea begins to follow it.")
     tide = lambda c: tide_bfs(c.data)[0]
     l5.q("L5Q1", "Add up the fewest steps from ▶ to every gem under the tide rule. Count any unreachable gem as 0.",
          lambda c: sum(tide(c).get(g, 0) for g in c["gems"]),
@@ -255,6 +352,50 @@ def make_case(seed: int = 7) -> Case:
          misreadings={"tide ignored (plain BFS)": lambda c: sum(tide_bfs(c.data, use_tide=False)[0].get(g, 0) for g in c["gems"]),
                       "tide phase shifted (high after steps 0,1 MOD 4)": lambda c: sum(tide_bfs(c.data, high=(0, 1))[0].get(g, 0) for g in c["gems"]),
                       "no waiting allowed": lambda c: sum(tide_bfs(c.data, wait=False)[0].get(g, 0) for g in c["gems"])})
+
+    # ---------------- L6: the live tide ----------------
+    dep = depth_map(d)
+    table = {D: live_checksum(d, D, dep) for D in range(LIVE_WINDOW)}
+    castle_at = {D: live_arrival(d, D, dep) for D in (0, 3, 13)}
+    case.ctx.extra["live_table"] = table
+    EXD = 3
+    l6 = case.level(6, "Live tide",
+                    "The tide now follows the REAL clock. Work out when you reach the castle for a departure minute "
+                    "you choose, and hand in before you leave.\n\n"
+                    "Live tide rules (Live Tide sheet): every water square shows its depth (1–3). Water height at event "
+                    "minute m = TideA[m MOD 5] + TideB[m MOD 7] (0–3). A water square is walkable only while its depth "
+                    "≤ 3 − water height; deep water (D) and mountains (M) never are; land always is. You leave ▶ at "
+                    "minute D; each step N/S/E/W or wait takes one minute, and after every minute you must stand on a "
+                    "walkable square. Event minute = minutes since the start time typed on the Live Tide sheet.",
+                    story_beat="Smoke from the castle is thinning. Down on the beach the sea breathes in and out "
+                               "with the clock on the wall: a channel that is a road now may be a river in five minutes.")
+    l6.q("L6Q1", "Warm-up: leave ▶ at event minute 0. Live-tide checksum: the earliest event minute you can stand on "
+                 "the castle, plus the earliest event minute you can stand on each gem (an unreachable gem counts 0).",
+         lambda c: table[0],
+         example=(f"leaving at minute 0 you first stand on the castle at minute {castle_at[0]}; leaving at minute 13 "
+                  f"you get there at minute {castle_at[13]}. Leaving at minute {EXD}, the whole checksum is {table[EXD]}."),
+         explanation=lambda c: (f"Search over (square, minute MOD 35): the water height repeats every 35 minutes, so "
+                                f"the same square at a different point of that cycle is a different state. Record the "
+                                f"first minute you reach each square. Leaving at 0 the castle is reached at minute "
+                                f"{castle_at[0]} and the checksum is {table[0]}. The Level 5 search needs two changes: "
+                                "a 35-minute cycle instead of 4, and depth-dependent water."),
+         misreadings={"Level 5's 4-step tide instead of the live tide": lambda c: (
+                          lambda b: b.get(c["castle"], 0) + sum(b.get(g, 0) for g in c["gems"]))(tide_bfs(c.data)[0]),
+                      "water height ignored (all shallow water walkable)": lambda c: (
+                          lambda b: b.get(c["castle"], 0) + sum(b.get(g, 0) for g in c["gems"]))(
+                          gen.bfs(c["grid"], c["start"], lambda v: v not in ("M", "D")))})
+    DEF_D = 40
+    l6.q("L6Q2", "Leave ▶ at YOUR departure minute D (the box above). What is the live-tide checksum (castle + every "
+                 "gem, as in L6Q1)?", lambda c: table[DEF_D],
+         dynamic=dict(param="departure minute D",
+                      prompt="your departure minute D (event minutes, 0–179). It must be no earlier than the minute "
+                             "you hand in your answers, or this question scores 0. Too early and you won't be ready; "
+                             "too late and the tide has moved on, so your answer has to match the D you choose.",
+                      default=DEF_D, table=table, rule="D ≥ minute handed in"),
+         explanation=lambda c: ("Travel time depends on when you leave: over one 35-minute cycle it ranges from "
+                                f"{min(d['live_travel'])} to {max(d['live_travel'])} minutes. A general search that takes "
+                                f"D as an input answers any departure (e.g. D = {DEF_D} → checksum {table[DEF_D]})."),
+         points=0)
 
     b = case.level(99, "Cartographer", "One for the map nerds: a column-by-column count.", bonus=True, points=40)
     b.q("B1", "Which column letter contains the most forest (F) squares? (ties: leftmost)",
@@ -272,7 +413,7 @@ def make_case(seed: int = 7) -> Case:
     case.icon, case.accent = "🧭", "0E6E6E"
     case.finale = 'All answers in. The castle door creaks open, and the fire is still warm.'
     for _lv in case.levels:
-        _lv.skills = {1: ['lookup'], 2: ['simulation'], 3: ['simulation', 'pricing'], 4: ['2D arrays', 'checksums'], 5: ['search over time'], 99: ['counting']}.get(_lv.number, [])
+        _lv.skills = {1: ['lookup'], 2: ['simulation'], 3: ['simulation', 'pricing'], 4: ['2D arrays', 'checksums'], 5: ['search over time'], 6: ['live clock', 'general search'], 99: ['counting']}.get(_lv.number, [])
     case.design_notes = {
         "Concept": ("A first, friendly visual case: a treasure island drawn in cells. Each level adds one idea "
                     "(lookup → simulation → weighted sum → distance → search) on the same map, so the formulas build up."),
@@ -340,6 +481,70 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
     sheets.write_table(log, 2, 2, ["Move", "Heading", "Steps"],
                        [(k + 1, dirn, n) for k, (dirn, n) in enumerate(d["moves"])], name="Log")
 
+    # --- Live Tide: the island right now, driven by the real clock (NOW()) ---
+    from openpyxl.formatting.rule import FormulaRule
+    from openpyxl.styles import Alignment, Protection
+    from excelcase.styles import fill as _fill
+    lt = b.data_sheet("Live Tide", gridlines=False, tab_colour="00B0F0")
+    lt.cell(1, 2, "LIVE TIDE – the island right now (Level 6). Press F9 (or edit any cell) to refresh the clock.") \
+        .font = Font(bold=True, size=13)
+    sheets.set_widths(lt, {1: 2, 2: 2.9})
+    labels = [("Event start time (organiser types it, e.g. 14:00)", None), ("Event minute now", None),
+              ("Water height now (0–3)", None)]
+    for k, (lab, _) in enumerate(labels):
+        lt.cell(3 + k, 34, lab).font = Font(bold=True)
+    st = lt.cell(3, 33)
+    st.number_format = "hh:mm"
+    st.fill = _fill("FFF2CC")
+    st.protection = Protection(locked=False)
+    lt.cell(4, 33, '=IF(ISNUMBER(AG3),INT(MOD(MOD(NOW(),1)-AG3,1)*1440),"type a start time")')
+    lt.cell(5, 33, '=IF(ISNUMBER(AG4),INDEX(TideA,MOD(AG4,5)+1)+INDEX(TideB,MOD(AG4,7)+1),0)')
+    for rr in (4, 5):
+        lt.cell(rr, 33).font = Font(bold=True, size=14, color="1F4E79")
+    sheets.add_name(b.wb, "EventStart", lt, "$AG$3")
+    sheets.add_name(b.wb, "MinuteNow", lt, "$AG$4")
+    sheets.add_name(b.wb, "HeightNow", lt, "$AG$5")
+    lt.column_dimensions["AG"].width = 10
+    lt.cell(7, 33, "Tide tables").font = Font(bold=True, size=12)
+    lt.cell(8, 33, "m MOD 5"); lt.cell(10, 33, "m MOD 7")
+    for k in range(5):
+        lt.cell(8, 34 + k, k).font = Font(color="7F7F7F"); lt.cell(9, 34 + k, d["tideA"][k])
+    for k in range(7):
+        lt.cell(10, 34 + k, k).font = Font(color="7F7F7F"); lt.cell(11, 34 + k, d["tideB"][k])
+    lt.cell(9, 33, "TideA").font = Font(bold=True); lt.cell(11, 33, "TideB").font = Font(bold=True)
+    sheets.add_name(b.wb, "TideA", lt, "$AH$9:$AL$9")
+    sheets.add_name(b.wb, "TideB", lt, "$AH$11:$AN$11")
+    lt.cell(13, 33, "Coming up (event minute → water height)").font = Font(bold=True, size=12)
+    for k in range(12):
+        lt.cell(14 + k, 33, f'=IF(ISNUMBER(MinuteNow),MinuteNow+{k},{k})')
+        lt.cell(14 + k, 34, f'=INDEX(TideA,MOD(AG{14 + k},5)+1)+INDEX(TideB,MOD(AG{14 + k},7)+1)')
+    from openpyxl.formatting.rule import ColorScaleRule
+    lt.conditional_formatting.add("AH14:AH25", ColorScaleRule(start_type="num", start_value=0, start_color="DDEBF7",
+                                                              end_type="num", end_value=3, end_color="1F4E79"))
+    lt.cell(27, 33, "Walkable water is pale; flooded water is dark navy. Numbers on water are depths.") \
+        .font = Font(italic=True, size=9, color="7F7F7F")
+    dep = depth_map(d)
+    cv = GridCanvas(lt, ROWS, COLS, top=3, left=2, cell_size=2.9)
+    terrain = {code: t for code, t in COLOURS.items() if code not in ("W", "D")}
+    for i in range(ROWS):
+        for j in range(COLS):
+            v = d["grid"][i][j]
+            c = cv.cell(i, j)
+            c.value = dep[i][j] if v == "W" else v
+            c.alignment = Alignment(horizontal="center", vertical="center")
+            c.font = Font(size=7, bold=True)
+    tl = cv.a1(0, 0)
+    rng = cv.range.replace("$", "")
+    lt.conditional_formatting.add(rng, FormulaRule(formula=[f'AND(ISNUMBER({tl}),{tl}<=3-HeightNow)'],
+                                                   fill=_fill("CFE8F3"), font=Font(color="5B9BD5"), stopIfTrue=True))
+    lt.conditional_formatting.add(rng, FormulaRule(formula=[f'ISNUMBER({tl})'],
+                                                   fill=_fill("1F4E79"), font=Font(color="9DC3E6"), stopIfTrue=True))
+    cv.conditional_colours({**terrain, "D": "deep"}, hide_values=True)
+    for i, j in [*d["gems"], d["start"], d["castle"]]:
+        cv.paint(i, j, "sand")
+    cv.outline()
+    cv.name(b.wb, "Depths")
+
     @b.solution
     def route_sheet(b: CaseBuilder):
         ws = b.solution_sheet("Route", "Left map: the captain's log replayed step by step with arrows, ending at "
@@ -383,6 +588,18 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
         sheets.set_widths(ws, {tl + k: 8 for k in range(6)})
         sheets.write_table(ws, 4, tl, ["Move", "Dir", "Steps", "Ends on", "Energy", "Total"], rows,
                            name="RouteWorking", as_excel_table=False)
+
+    @b.solution
+    def live_sheet(b: CaseBuilder):
+        ws = b.solution_sheet("Live tide answers", "Level 6 for every departure minute D from 0 to 179: castle arrival "
+                              "minute and the live-tide checksum. The organiser grades L6Q2 by looking up the "
+                              "player's chosen D here (and checks D is not earlier than the hand-in minute).")
+        sheets.set_widths(ws, {1: 2, 2: 12, 3: 16, 4: 16})
+        table = case.ctx.extra["live_table"]
+        dep_ = depth_map(d)
+        rows = [(D, live_arrival(d, D, dep_), table[D]) for D in range(LIVE_WINDOW)]
+        sheets.write_table(ws, 2, 2, ["Departure D", "Castle minute", "Checksum"], rows, name="SolLive")
+        ws.freeze_panes = "B3"
 
     paths = b.save(Path(outdir) / "shipwreck_cove.xlsx")
     return b, paths
