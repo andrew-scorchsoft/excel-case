@@ -140,17 +140,6 @@ class CaseBuilder:
                   alignment=WRAP)
             ws.row_dimensions[r].height = 22 * max(1, -(-len(case.hook) // 95))
             r += 2
-        if case.cast:
-            ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=last)
-            cast = "     ".join(f"{icon} {name}: {role}" for icon, name, role in case.cast)
-            apply(ws.cell(r, 2, "Cast:  " + cast), font=Font(name=t.font, size=10, color="404040"), alignment=WRAP)
-            ws.row_dimensions[r].height = 16 * max(1, -(-len(cast) // 120))
-            r += 2
-        if case.story:
-            banner(ws, r, "The story", 2, last, t); r += 1
-            for para in case.story.strip().split("\n\n"):
-                r = write_paragraph(ws, r, 2, para.strip(), last - 1)
-            r += 1
         if case.mission:
             banner(ws, r, "Your mission (what you need to do)", 2, last, t); r += 1
             for k, item in enumerate(case.mission, start=1):
@@ -166,18 +155,35 @@ class CaseBuilder:
                 c.font = Font(name=t.font, color="0563C1", underline="single")
             r += (len(data_sheets) + 3) // 4 + 1
         if case.rules:
-            banner(ws, r, "Rules", 2, last, t); r += 1
+            title = "Rules for every level" if any(lv.rules for lv in case.levels) else "Rules"
+            banner(ws, r, title + ("  (each level adds its own new rules when you get there)"
+                                   if any(lv.rules for lv in case.levels) else ""), 2, last, t); r += 1
             for rule in case.rules:
                 r = write_paragraph(ws, r, 2, f"•  {rule}", last - 1)
             r += 1
 
+        # optional background: collapsed so skimmers go straight to Level 1 (click + in the margin to open)
+        banner(ws, r, "▸ More about this case: story, cast, words used, scoring (optional; click + in the left "
+                      "margin to open)", 2, last, t)
+        r += 1
+        opt_first = r
+        if case.cast:
+            ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=last)
+            cast = "     ".join(f"{icon} {name}: {role}" for icon, name, role in case.cast)
+            apply(ws.cell(r, 2, "Cast:  " + cast), font=Font(name=t.font, size=10, color="404040"), alignment=WRAP)
+            ws.row_dimensions[r].height = 16 * max(1, -(-len(cast) // 110))
+            r += 2
+        if case.story:
+            ws.cell(r, 2, "The story").font = Font(name=t.font, bold=True, size=12, color=t.accent); r += 1
+            for para in case.story.strip().split("\n\n"):
+                r = write_paragraph(ws, r, 2, para.strip(), last - 1)
+            r += 1
         if case.glossary:
-            banner(ws, r, "Words used in this case", 2, last, t); r += 1
+            ws.cell(r, 2, "Words used in this case").font = Font(name=t.font, bold=True, size=12, color=t.accent); r += 1
             for term, meaning in case.glossary.items():
                 r = write_paragraph(ws, r, 2, f"{term}: {meaning}", last - 1)
             r += 1
-        # scoring overview
-        banner(ws, r, "Scoring", 2, last, t); r += 1
+        ws.cell(r, 2, "Scoring").font = Font(name=t.font, bold=True, size=12, color=t.accent); r += 1
         for j, h in enumerate(["Level", "Title", "", "", "", "", "", "", "Questions", "Points"]):
             if h:
                 apply(ws.cell(r, 2 + j, h), **t.header())
@@ -188,6 +194,8 @@ class CaseBuilder:
             ws.cell(r, _ANS_COL, len(lv.questions))
             ws.cell(r, _PTS_COL, sum(q.points for q in lv.questions))
             r += 1
+        ws.row_dimensions.group(opt_first, r, outline_level=1, hidden=True)
+        ws.sheet_properties.outlinePr.summaryBelow = False
         r += 1
 
         for lv in case.levels:
@@ -212,6 +220,10 @@ class CaseBuilder:
                                                        alignment=WRAP))
                     else:
                         r = write_paragraph(ws, r, 2, para.strip(), last - 1)
+            if lv.rules:
+                ws.cell(r, 2, "New in this level:").font = Font(name=t.font, bold=True, color=t.accent); r += 1
+                for rule in lv.rules:
+                    r = write_paragraph(ws, r, 2, f"•  {rule}", last - 1)
             if lv.story_beat:
                 r = write_paragraph(ws, r, 2, lv.story_beat.strip(), last - 1,
                                     style=dict(font=Font(name=t.font, italic=True, color="595959"),

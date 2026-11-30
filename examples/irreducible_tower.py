@@ -133,13 +133,9 @@ def make_case(seed: int = 30) -> Case:
             "from 0 (□□□) to 7 (■■■). The new light is ON exactly when bit n of the rule number is 1, i.e. "
             "BITAND(rule, 2^n) > 0. Example: Rule 30 = 00011110 in binary, so pattern 001 (n = 1) turns ON and 111 "
             "(n = 7) turns OFF.",
-            "Floors wrap around: the left neighbour of column 1 is column 63, and the right neighbour of column 63 is "
-            "column 1. The Sierpinski Lift is the exception: its row is unbounded (see Level 5).",
             "Floor 0 is the given starting floor. Floor f+1 is computed from floor f.",
             "Checksum of a floor = the sum of the column numbers of its lit cells. Columns are numbered 1 to 63, "
             "or 1 to 15 in the Crown.",
-            "Big numbers in Excel: BITAND works up to 2^48 (all floors here fit); DEC2BIN only up to 511 (use it for "
-            "rule numbers, not floors); MOD can fail on huge values, so n − d·INT(n/d) is the safe remainder.",
         ],
         epilogue=("On the roof there's a single plaque, newer than the rest: RULE 110: UNIVERSAL. Underneath, someone "
                   "has scratched: 'which means no lift will ever reach the top. See you in Season 2.'"))
@@ -167,6 +163,8 @@ def make_case(seed: int = 30) -> Case:
 
     # ---------------- L2: the stairwell ----------------
     l2 = case.level(2, "The stairwell", "Build all 100 floors of the Stairwell on the Tower sheet.", points=120,
+                    rules=["Floors wrap around: the left neighbour of column 1 is column 63, and the right neighbour "
+                           "of column 63 is column 1."],
                     story_beat="Rule 30 has been studied for forty years, and nobody has found a shortcut. Its centre "
                                "column is random enough that it was once used as a random-number generator. Up the stairs you go.",
                     breadcrumb="Somewhere above you, a plaque has been scratched almost clean. Only two floors of its "
@@ -205,6 +203,9 @@ def make_case(seed: int = 30) -> Case:
     t0 = d["traffic0"]
     l4 = case.level(4, "The traffic decks", "The Traffic Decks follow Rule 184. Their floor 0 is on the Zones sheet. "
                     "Predict floors far beyond anything you could build.", points=180,
+                    rules=["Big numbers in Excel: BITAND works up to 2^48 (all floors here fit); DEC2BIN only up to 511 "
+                           "(use it for rule numbers, not floors); MOD can fail on huge values, so n − d·INT(n/d) is the "
+                           "safe remainder."],
                     story_beat="Read Rule 184 as traffic: a lit cell is a car, and each floor every car moves one "
                                "cell right if the cell ahead is empty. Jams form, then dissolve...",
                     breadcrumb="Past the traffic, a glass lift climbs a wall covered in triangles inside triangles.")
@@ -228,9 +229,11 @@ def make_case(seed: int = 30) -> Case:
     lit_ids = [pid for pid, t, x in pr if lucas_lit(t, x)]
     LF = d["lift_floor"]
     l5 = case.level(5, "The Sierpinski lift",
-                    "The Lift zone follows Rule 90 and grows from a single lit cell on a row with no edges (it never "
-                    "wraps). Offset x counts cells from that first light (negative = left). The Probes sheet lists "
-                    "200 sensors as (floor, offset).", points=220,
+                    "Decide which of the 200 lift sensors (Probes sheet) are lit, on floors far too high to build.",
+                    points=220,
+                    rules=["The Lift zone follows Rule 90 and grows from a single lit cell on a row with no edges (it "
+                           "never wraps).",
+                           "A sensor is (floor, offset): offset x counts cells from that first light (negative = left)."],
                     story_beat="Rule 90 lights a cell when exactly one of its two diagonal neighbours below is lit. "
                                "The lift engineer left a note, which you can check on your own small builds: "
                                "\"floor t + 2^k looks like floor t copied twice, once shifted 2^k left and once 2^k "

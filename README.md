@@ -118,6 +118,10 @@ Generators retry seeds until the data tests the rules.
 - **Start here box:** the 30-second version at the top of every Case sheet (goal, how it works, how to answer,
   how to check, the data, jump links to each level). Every level opens with a bold **TASK ▸** line. Set a one-
   sentence `Case.objective` for the goal line.
+- **Just-in-time rules:** `Case.rules` holds only what every level needs; each `Level(rules=[...])` lists the rules
+  that level introduces, shown as "New in this level" under its TASK line. Story, cast, glossary and scoring sit
+  in a collapsed "More about this case" section, so a player reaches Level 1 after about 100 words. The validator
+  warns when rules are front-loaded or a TASK line runs long.
 - **Answer checks and live score (practice builds):** a ✔ / ✘ under every answer and a "Confirmed score" line.
   The sheet stores only a salted fingerprint (`model.answer_digest`), so the answer is never written anywhere,
   and the check formulas are hidden behind sheet protection. This stops anyone *looking* for answers, not anyone

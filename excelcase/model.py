@@ -111,6 +111,7 @@ class Level:
     par_minutes: float | None = None          # suggested pace; None = time limit × level share of points
     skills: list[str] = field(default_factory=list)   # chips shown in the banner, e.g. ["simulation", "routing"]
     stars: int | None = None                  # difficulty 1-5 shown in the banner; None = from the points ladder
+    rules: list[str] = field(default_factory=list)   # rules first needed in THIS level (shown just in time)
 
     def q(self, *args, **kwargs) -> Question:
         """Fluent helper: level.q("L1Q1", "How many ...?", solver=...)."""
@@ -159,9 +160,9 @@ class Case:
     design_notes: dict[str, Any] = field(default_factory=dict)
 
     def level(self, number: int, title: str, description: str = "", points: int = 0,
-              bonus: bool = False, story_beat: str = "", breadcrumb: str = "") -> Level:
+              bonus: bool = False, story_beat: str = "", breadcrumb: str = "", rules: list[str] | None = None) -> Level:
         lvl = Level(number, title, description, points=points, bonus=bonus,
-                    story_beat=story_beat, breadcrumb=breadcrumb)
+                    story_beat=story_beat, breadcrumb=breadcrumb, rules=list(rules or []))
         self.levels.append(lvl)
         return lvl
 

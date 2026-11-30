@@ -154,6 +154,16 @@ def validate_case(case: Case, event: bool = False) -> Report:
             rep.add("warning", "no-story-beat", f"level {lv.number} has no story beat")
         if not lv.bonus and lv is not last_ladder and not lv.breadcrumb:
             rep.add("warning", "no-breadcrumb", f"level {lv.number} has no breadcrumb leading to the next")
+    # reading load: get players to Level 1 fast; teach each rule when it is first needed
+    upfront = sum(len(x) for x in case.rules) + sum(len(x) for x in case.mission)
+    if upfront > 1100:
+        rep.add("warning", "front-loaded", f"{upfront} characters of mission and rules before Level 1: move rules "
+                "into the level that first needs them (Level.rules)")
+    for lv in case.levels:
+        first = lv.description.strip().split("\n\n")[0] if lv.description else ""
+        if len(first) > 260:
+            rep.add("warning", "long-task", f"level {lv.number}'s TASK line is {len(first)} characters: keep it to "
+                    "one short sentence and put the details in Level.rules")
     pars = [lv.par_minutes for lv in case.levels if not lv.bonus]
     if case.time_limit_minutes and all(p is not None for p in pars) and sum(pars) > case.time_limit_minutes:
         rep.add("warning", "par-over-limit", f"level pars add up to {sum(pars):g} min but the limit is "
