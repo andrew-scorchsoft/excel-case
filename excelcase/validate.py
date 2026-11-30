@@ -79,6 +79,8 @@ def _to_number(v: Any) -> float | None:
     neg = t.startswith("(") and t.endswith(")")
     if neg:
         t = t[1:-1]
+        if t[:1] in "+-":                   # "(-5)" is not accounting notation: refuse rather than flip the sign
+            return None
     pct = t.endswith("%")
     t = t.rstrip("%").lstrip("$£€")
     if not re.fullmatch(r"[-+]?(\d{1,3}(,\d{3})+|\d*)(\.\d*)?([eE][-+]?\d+)?", t) or not re.search(r"\d", t):
@@ -116,7 +118,7 @@ def answers_match(expected: Any, got: Any, answer_type: str = "number", toleranc
 
 
 # ---- 1. design ------------------------------------------------------------------------
-def validate_case(case: Case) -> Report:
+def validate_case(case: Case, event: bool = False) -> Report:
     rep = Report()
     case.assign_points()
     ids = [q.id for q in case.questions]
@@ -152,11 +154,15 @@ def validate_case(case: Case) -> Report:
             rep.add("warning", "no-story-beat", f"level {lv.number} has no story beat")
         if not lv.bonus and lv is not last_ladder and not lv.breadcrumb:
             rep.add("warning", "no-breadcrumb", f"level {lv.number} has no breadcrumb leading to the next")
+    pars = [lv.par_minutes for lv in case.levels if not lv.bonus]
+    if case.time_limit_minutes and all(p is not None for p in pars) and sum(pars) > case.time_limit_minutes:
+        rep.add("warning", "par-over-limit", f"level pars add up to {sum(pars):g} min but the limit is "
+                f"{case.time_limit_minutes} min: raise the limit or trim the pars")
     if not case.epilogue:
         rep.add("info", "no-epilogue", "no epilogue/teaser after the final level")
     from .event import PRACTICE_SEED_LIMIT
     if case.seed is not None and abs(case.seed) < PRACTICE_SEED_LIMIT:
-        rep.add("warning", "practice-seed", f"seed {case.seed} is small: fine for practice, but anyone with the generator "
+        rep.add("error" if event else "warning", "practice-seed", f"seed {case.seed} is small: fine for practice, but anyone with the generator "
                 "can regenerate the key. For a live event build with a secret seed (`python examples/<case>.py event`).")
     if case.codex:
         from .model import codex_offset, codex_value
@@ -165,9 +171,16 @@ def validate_case(case: Case) -> Report:
         if q is None:
             rep.add("error", "codex", f"codex question {qid} does not exist")
         else:
-            off = codex_offset(q.solve(case.ctx), letter)
-            if chr(65 + (codex_value(q.solve(case.ctx)) + off) % 26) != letter.upper():
+            from .model import codex_scale
+            sc = codex_scale(q)
+            v = round(q.solve(case.ctx) * sc) if sc > 1 else q.solve(case.ctx)
+            off = codex_offset(v, letter)
+            if chr(65 + (codex_value(v) + off) % 26) != letter.upper():
                 rep.add("error", "codex", "codex arithmetic does not produce the target letter")
+            space = q.estimated_answer_space(q.solve(case.ctx))
+            if space is not None and space < 26 * 50:
+                rep.add("error", "codex-small-space", f"codex on {qid} (≈{space} plausible answers) narrows it to "
+                        f"≈{max(1, space // 26)} candidates for anyone who knows the season word: use a bigger answer")
     for q in case.questions:
         if not q.prompt.strip():
             rep.add("error", "empty-prompt", f"{q.id} has no prompt")
@@ -479,8 +492,11 @@ def grade(submission: str | Path, key_path: str | Path) -> GradeResult:
 
 # ---- all-in-one -----------------------------------------------------------------------
 def full_check(builder, paths: dict[str, Path], make_case: Callable[[int], Case] | None = None,
-               formulas: bool = True, solution_grades_full: bool = True) -> Report:
-    rep = validate_case(builder.case)
+               formulas: bool = True, solution_grades_full: bool = True, event: bool | None = None) -> Report:
+    """event=True (default when the case is not a practice build) turns a guessable seed into an error."""
+    if event is None:
+        event = not getattr(builder, "practice", True)
+    rep = validate_case(builder.case, event=event)
     rep.extend(validate_workbook(paths["player"], paths.get("key")))
     if make_case is not None:
         rep.extend(check_determinism(make_case, builder.case.seed or 1))

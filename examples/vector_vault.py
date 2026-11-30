@@ -35,13 +35,18 @@ LIB_DOCS, EMB_DIMS = 400, 16
 
 def generate(seed: int, n_docs: int | None = None, n_queries: int | None = None) -> dict:
     n_docs, n_queries = n_docs or N_DOCS, n_queries or N_QUERIES
-    r = gen.rng(seed)
-    vecs, ids, cents = gen.clustered_vectors(n_docs + n_queries, DIMS, K, r, spread=0.9)
-    docs, queries = vecs[:n_docs], vecs[n_docs:]
-    C = np.array(cents)
-    # the index assigns each artifact to its nearest centroid (as the 'engine' did)
-    D = np.array(docs)
-    assign = (D @ C.T).argmax(1).tolist()
+    for attempt in range(50):
+        r = gen.rng(seed * 100 + attempt if attempt else seed)
+        vecs, ids, cents = gen.clustered_vectors(n_docs + n_queries, DIMS, K, r, spread=0.9)
+        docs, queries = vecs[:n_docs], vecs[n_docs:]
+        C = np.array(cents)
+        # the index assigns each artifact to its nearest centroid (as the 'engine' did)
+        D = np.array(docs)
+        assign = (D @ C.T).argmax(1).tolist()
+        # gamer: B1's busiest shelf must not be a tie (MODE vs lowest-ID would both look 'right')
+        counts = sorted(np.bincount((np.array(queries) @ C.T).argmax(1), minlength=K).tolist(), reverse=True)
+        if counts[0] > counts[1]:
+            break
     titles = gen.sentences(LIB_DOCS, r, (3, 6))
     return dict(docs=docs, queries=queries, centroids=cents, assign=assign, titles=titles,
                 doc_ids=[f"A{i:05d}" for i in range(n_docs)],
@@ -76,6 +81,20 @@ def make_case(seed: int = 11, **kw) -> Case:
     d = generate(seed, **kw)
     t0, t1, t2 = d["titles"][0], d["titles"][1], d["titles"][2]
     emb = lambda s: gen.hash_embed(s, EMB_DIMS)
+    E = [emb(s) for s in d["titles"]]
+
+    def cos_best(i):
+        return max((j for j in range(LIB_DOCS) if j != i), key=lambda j: (gen.cosine(E[i], E[j]), -j))
+
+    def words_tell(i):
+        """True if the cosine-best title is also a top word-overlap title (guessable without embedding)."""
+        w = set(d["titles"][i].split())
+        ov = {j: len(w & set(d["titles"][j].split())) for j in range(LIB_DOCS) if j != i}
+        return ov[cos_best(i)] >= max(ov.values()) or ov[cos_best(i)] >= 2
+    REF = next((i for i in range(3, 60) if not words_tell(i)), 3)
+    ivf_all, exact_all = ivf_search(d), exact_search(d)
+    wrong_q = [i for i in range(1, len(d["queries"])) if ivf_all[i] != exact_all[i]]
+    QI, EX = wrong_q[0], wrong_q[1]      # L4/L5 visitor: MUSE is wrong for them, so the global search can't skip L4
     case = Case(
         title="The Vector Vault", tagline="The Museum of Misplaced Things has 20,000 artifacts and one very lazy robot.",
         seed=seed,
@@ -98,7 +117,8 @@ def make_case(seed: int = 11, **kw) -> Case:
                "window along it. For each window, bucket = (CODE(c1)*1 + CODE(c2)*2 + CODE(c3)*3) MOD 16. "
                "The fingerprint is the count of windows per bucket, buckets 0..15.",
                "Library similarity = cosine = dot(a,b) / (|a| |b|).",
-               "Vault similarity = dot product (SUMPRODUCT) of two vectors. Ties always go to the lowest ID.",
+               "Vault similarity = dot product (SUMPRODUCT) of two vectors. Ties always go to the lowest ID (for shelves, "
+               "artifacts and titles alike).",
                "MUSE's search: the nearest shelf (Centroids sheet) by dot product, then the nearest artifact *on that "
                "shelf* (Cluster column on the Vault sheet). The true nearest artifact may sit on another shelf. "
                "MUSE's answer is what the visitor actually received."],
@@ -106,7 +126,7 @@ def make_case(seed: int = 11, **kw) -> Case:
                   "door, the quarry bought a QUANTUM drill. It's worse than MUSE.' (See: Qubit Quarry.)"))
     case.ctx.data.update(d)
 
-    l1 = case.level(1, "Hash it", "Apply the fingerprint rule to single windows and count windows.",
+    l1 = case.level(1, "Hash it", "Apply the fingerprint rule to single windows and count windows.", points=45,
                     story_beat="The curator hands you a pencil: 'Before you touch MUSE, show me you can read like it does.'",
                     breadcrumb="Window by window works, but there are 400 cards in the catalogue. You'll need a machine for this.")
     l1.q("L1Q1", f"What bucket does the window 'emb' fall into?",
@@ -119,7 +139,9 @@ def make_case(seed: int = 11, **kw) -> Case:
          explanation="Padding adds 2 characters and a 3-wide window fits len+2−3+1 times, so windows = LEN(title).",
          excel_formula='LEN(INDEX(Library[Title],2))')
 
-    l2 = case.level(2, "Embed it", "Compute full fingerprints (16 counts) for titles on the Library sheet.",
+    l2 = case.level(2, "Embed it", "Compute full fingerprints (16 counts) for titles on the Library sheet.\n\n"
+                    "Tip: get one title right first (check it against the T000 example), then turn that working "
+                    "into a LAMBDA and run it over all 400 titles with BYROW or MAKEARRAY.", points=95,
                     story_beat="A whole title becomes 16 numbers. Two titles with similar letters get similar numbers. That's all MUSE 'knows'.",
                     breadcrumb="If titles are vectors, 'similar' is just geometry...")
     fp_check = lambda v: sum((b + 1) * x for b, x in enumerate(v))
@@ -139,43 +161,57 @@ def make_case(seed: int = 11, **kw) -> Case:
          explanation=lambda c: ("Embed every title (wrap the L2Q1 logic in a LAMBDA and use BYROW/MAKEARRAY), add the "
                                 f"columns: totals = {np.sum([emb(s) for s in c['titles']], axis=0).tolist()}."))
 
-    l3 = case.level(3, "Compare it", "Measure cosine similarity between fingerprints.",
+    l3 = case.level(3, "Compare it", "Measure cosine similarity between fingerprints.", points=145,
                     story_beat="A visitor asks for 'something like T000'. Which card would a perfect librarian pick?",
                     breadcrumb="The curator nods. 'Good. Now go and see what MUSE actually does down in the vault.'")
     l3.q("L3Q1", "Cosine similarity of T001 and T002, rounded to 4 decimals?",
          lambda c: round(gen.cosine(emb(t1), emb(t2)), 4), tolerance=0.00005,
          example=f"T000 vs T001 = {gen.cosine(emb(t0), emb(t1)):.4f}.",
          explanation="SUMPRODUCT(a,b)/SQRT(SUMSQ(a)*SUMSQ(b)) on the two embedding rows.")
-    l3.q("L3Q2", "Which library title is most similar to T000 (excluding itself)? Give its ID, e.g. T123.",
-         lambda c: c["lib_ids"][max(range(1, LIB_DOCS), key=lambda i: (gen.cosine(emb(t0), emb(c['titles'][i])), -i))],
+    l3.q("L3Q2", f"Which library title is most similar to {d['lib_ids'][REF]} (excluding itself)? Give its ID, e.g. T123.",
+         lambda c: c["lib_ids"][cos_best(REF)],
          answer_type="text",
-         explanation="Cosine of T000 against all 399 other embeddings. XMATCH the maximum (first match = lowest ID).")
+         explanation=f"Cosine of {d['lib_ids'][REF]} against all 399 other embeddings. XMATCH the maximum (first "
+                     "match = lowest ID). Shared whole words are a poor guide: the fingerprint sees letters, not words.")
 
     q = np.array(d["queries"]); C = np.array(d["centroids"]); D = np.array(d["docs"])
-    l4 = case.level(4, "Into the vault", "Find a request's nearest shelf (Centroids sheet) and how many artifacts it holds (Vault sheet).",
-                    story_beat="Twenty thousand artifacts, a hundred shelves, and a robot that only ever checks one of them.",
+    QID = d["query_ids"][QI]
+    fixed_shelf = next(k for k in range(K) if k != int((q[QI] @ C.T).argmax()) and k != int((q[EX] @ C.T).argmax()))
+    l4 = case.level(4, "Into the vault", "Find a request's nearest shelf (Centroids sheet), and count what a shelf "
+                    "holds (Vault sheet).", points=170,
+                    story_beat=f"Twenty thousand artifacts, a hundred shelves, and a robot that only ever checks one of them. "
+                               f"Visitor {QID} is next in the queue.",
                     breadcrumb="Shelf found. Now: what does MUSE pull off it?")
-    l4.q("L4Q1", "Which shelf (centroid) is nearest to visitor request Q0001?",
-         lambda c: c["cent_ids"][int((q[1] @ C.T).argmax())], answer_type="text",
+    l4.q("L4Q1", f"Which shelf (centroid) is nearest to visitor request {QID}?",
+         lambda c: c["cent_ids"][int((q[QI] @ C.T).argmax())], answer_type="text", points=120,
          example=f"request Q0000's nearest shelf is {d['cent_ids'][int((q[0] @ C.T).argmax())]}.",
          explanation="Dot the query with all 100 centroids at once using MMULT, then XMATCH the maximum.",
          solution_formula='INDEX(Centroids[Centroid],XMATCH(MAX(MMULT(Centroids[[d0]:[d15]],TRANSPOSE(q))),MMULT(Centroids[[d0]:[d15]],TRANSPOSE(q))))')
-    l4.q("L4Q2", "How many artifacts sit on that shelf?",
-         lambda c: int(sum(a == int((q[1] @ C.T).argmax()) for a in c["assign"])),
-         explanation="COUNTIF(Vault[Cluster], <centroid from L4Q1>).")
+    l4.q("L4Q2", f"Shelf checksum: add up the numeric part of every artifact ID on shelf {d['cent_ids'][fixed_shelf]} "
+                 "(A00042 → 42).",
+         lambda c: int(sum(k for k, a in enumerate(c["assign"]) if a == fixed_shelf)), points=50,
+         example=f"shelf {d['cent_ids'][fixed_shelf]} holds {sum(a == fixed_shelf for a in d['assign'])} artifacts.",
+         explanation="SUMPRODUCT((Vault[Cluster]=shelf) * VALUE(MID(Vault[Artifact],2,5))). A fixed shelf, so a slip "
+                     "in L4Q1 can't cost you twice.")
 
-    l5 = case.level(5, "Engine room", "Replay MUSE's full search for one request.",
-                    story_beat="Visitor Q0001 is at the desk, tapping their foot.",
+    l5 = case.level(5, "Engine room", "Replay MUSE's full search for one request.", points=200,
+                    story_beat=f"Visitor {QID} is at the desk, tapping their foot.",
                     breadcrumb="One down. 1,999 visitors in the queue. The complaints desk wants numbers by closing.")
-    ivf = ivf_search(d)
+    ivf = ivf_all
     case.ctx.extra["ivf"] = ivf
-    l5.q("L5Q1", "Which artifact does MUSE hand to visitor Q0001?", lambda c: c["doc_ids"][ivf[1]],
-         answer_type="text", example=f"for Q0000 the engine returns {d['doc_ids'][ivf[0]]}.",
+    l5.q("L5Q1", f"Which artifact does MUSE hand to visitor {QID}?", lambda c: c["doc_ids"][ivf[QI]],
+         answer_type="text",
+         example=(f"for {d['query_ids'][EX]} MUSE returns {d['doc_ids'][ivf[EX]]}, even though the truly nearest "
+                  f"artifact, {d['doc_ids'][exact_all[EX]]}, sits on a different shelf."),
+         misreadings={"true nearest artifact (ignoring the shelf)": lambda c: c["doc_ids"][exact_all[QI]]},
          explanation="FILTER the vault to that cluster's rows, MMULT them with the query, take the first maximum.",
          solution_formula=('LET(c,<L4Q1>,m,FILTER(Vault[[d0]:[d15]],Vault[Cluster]=c),ids,FILTER(Vault[Artifact],'
                            'Vault[Cluster]=c),s,MMULT(m,TRANSPOSE(q)),INDEX(ids,XMATCH(MAX(s),s)))'))
 
-    l6 = case.level(6, "Full sweep", "Run MUSE's search for every request on the Queries sheet.",
+    l6 = case.level(6, "Full sweep", "Run MUSE's search for every request on the Queries sheet.\n\n"
+                    "Tip: a sheet has 16,384 columns, so a grid of 2,000 requests × 20,000 artifacts won't fit (and "
+                    "would be the wrong search anyway). Requests × shelves (2,000 × 100) fits fine; then search each "
+                    "request's one shelf.", points=345,
                     story_beat="The audit. Every request, every hand-out, and the count of visitors MUSE let down.")
     l6.q("L6Q1", "Audit checksum: sum the numeric part of every artifact MUSE handed out across all 2,000 requests (A00042 → 42).",
          lambda c: int(sum(ivf)),

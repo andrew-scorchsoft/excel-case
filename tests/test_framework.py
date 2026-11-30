@@ -471,7 +471,9 @@ def test_codex_spells_season_word():
         c = importlib.import_module(mod).make_case(seed)
         qid, letter, pos, _ = c.codex
         b = CaseBuilder(c); b._apply_codex()
-        val = codex_value(next(q for q in c.questions if q.id == qid).solve(c.ctx))
+        from excelcase.model import codex_scale
+        q = next(q for q in c.questions if q.id == qid)
+        val = codex_value(round(q.solve(c.ctx) * codex_scale(q)) if codex_scale(q) > 1 else q.solve(c.ctx))
         letters[pos] = chr(65 + (val + c.ctx.extra["codex_offset"]) % 26)
     letters[2] = "A"                                   # Vault (position 2) is checked by its own example run
     assert "".join(letters[k] for k in sorted(letters)) == "LAMBDA"
@@ -502,3 +504,38 @@ def test_kart_builds_and_commissioner():
     assert code == 1000 * sp + best[0] * 100 + best[1] * 10 + best[2]
     # forgetting to recompute routes after a re-tune must change the answer (data tests the rule)
     assert sum(gp.commissioner_table(d["grids"], recompute_routes=False).values()) != sum(table.values())
+
+
+def test_light_fingerprint_sees_digits_and_separates_misreadings():
+    from excelcase.model import fingerprint, light_modulus
+    assert fingerprint("01101110") != fingerprint("10001001")
+    assert fingerprint("A00001") != fingerprint("A00002")
+    m = light_modulus(1455, [293, 1748])
+    assert m and 1455 % m != 293 % m and 1455 % m != 1748 % m
+
+
+def test_event_build_has_no_practice_aids(tmp_path):
+    import treasure_map as tm
+    from excelcase.event import event_seed
+    from openpyxl import load_workbook
+    case = tm.make_case(7)
+    case.seed = event_seed()                     # pretend: a secret-seed build of the same data
+    b = CaseBuilder(case)
+    assert not b.practice
+    p = b.save(tmp_path / "ev.xlsx")["player"]
+    ws = load_workbook(p)["Case"]
+    cells = [str(c.value) for row in ws.iter_rows() for c in row if c.value]
+    assert not any("plausible" in v for v in cells)
+    assert not any("Practice build" in v for v in cells)
+
+
+def test_internal_links_use_location():
+    import treasure_map as tm
+    b = CaseBuilder(tm.make_case(7)); b.data_sheet("Map"); b.build()
+    links = [c.hyperlink for row in b.case_ws.iter_rows() for c in row if c.hyperlink]
+    assert links and all(h.location and not h.target for h in links)
+
+
+def test_accounting_parentheses_with_sign_rejected():
+    from excelcase.validate import _to_number
+    assert _to_number("(11613)") == -11613 and _to_number("(-11613)") is None

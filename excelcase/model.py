@@ -101,6 +101,7 @@ class Level:
     breadcrumb: str = ""                      # teaser shown after the level: the pull towards the next one
     par_minutes: float | None = None          # suggested pace; None = time limit × level share of points
     skills: list[str] = field(default_factory=list)   # chips shown in the banner, e.g. ["simulation", "routing"]
+    stars: int | None = None                  # difficulty 1-5 shown in the banner; None = from the points ladder
 
     def q(self, *args, **kwargs) -> Question:
         """Fluent helper: level.q("L1Q1", "How many ...?", solver=...)."""
@@ -184,6 +185,36 @@ class Case:
                                  answer_type=q.answer_type, points=q.points,
                                  tolerance=q.tolerance, case_sensitive=q.case_sensitive)
         return key
+
+
+LIGHT_MODULI = (7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47)
+
+
+def fingerprint(answer: Any) -> int:
+    """Plausibility-light fingerprint. Numbers: the rounded value. Text: position-weighted sum over every letter
+    AND digit (0-9 = 1-10, A-Z = 11-36; separators ignored), so IDs like A01234 or binary strings differ."""
+    if isinstance(answer, (int, float)) and not isinstance(answer, bool):
+        return int(round(answer))
+    chars = [ch for ch in str(answer).upper() if ch.isdigit() or "A" <= ch <= "Z"]
+    return sum((k + 1) * (ord(ch) - 47 if ch.isdigit() else ord(ch) - 54) for k, ch in enumerate(chars))
+
+
+def light_modulus(answer: Any, misreadings) -> int | None:
+    """Smallest prime modulus that separates the key from every known misreading (None if none of ours does)."""
+    key = fingerprint(answer)
+    wrong = [fingerprint(m) for m in misreadings if fingerprint(m) != key]
+    for m in LIGHT_MODULI:
+        if all((w - key) % m for w in wrong):
+            return m
+    return None
+
+
+def codex_scale(q: "Question") -> int:
+    """Decimal answers enter the codex as whole numbers: answer × 10^dp (the decimals the question asks for)."""
+    if q.answer_type == "number" and q.tolerance:
+        import math
+        return 10 ** max(0, math.ceil(-math.log10(q.tolerance * 2) - 1e-9))
+    return 1
 
 
 def codex_value(answer: Any) -> int:

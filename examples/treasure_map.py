@@ -41,6 +41,8 @@ def _tide_matters(d) -> bool:
     variants = [total(use_tide=False)[0], total(high=(0, 1))[0], total(wait=False)[0]]
     ei, ej = walk(d)[-1]
     on_boundary = any(abs(i - ei) + abs(j - ej) == 8 for i, j in d["gems"])   # tests '≤ 8' vs '< 8'
+    if (ei, ej) in d["gems"]:            # expert: ending on a gem makes 'within 8' ambiguous to some; avoid it
+        return False
     return (castle_ok and len({proper, *variants}) == 4
             and abs(proper - variants[0]) >= 0.1 * proper and on_boundary)
 
@@ -52,7 +54,15 @@ def _generate_once(r) -> dict:
     gems = gen.scatter(grid, GEM, 25, r, allowed=land, avoid={start})
     castle = gen.scatter(grid, CASTLE, 1, r, allowed=["G", "F"], avoid={start, *gems})[0]
     moves = gen.walk_instructions(40, r, max_steps=4)
-    return dict(grid=grid, start=start, gems=gems, castle=castle, moves=moves)
+    d = dict(grid=grid, start=start, gems=gems, castle=castle, moves=moves)
+    # L1Q2 square: its value must differ from the Excel-address twin on the Map sheet (top-left square sits at
+    # sheet cell MAP_R0/MAP_C0), so reading the Excel cell instead of the ruler square is caught
+    cands = [(i, j) for i in range(ROWS) for j in range(COLS)
+             if 0 <= i - (MAP_R0 - 1) < ROWS and 0 <= j - (MAP_C0 - 1) < COLS and i >= MAP_R0 - 1 and j >= MAP_C0 - 1
+             and terrain_at(d, i, j) != terrain_at(d, i - (MAP_R0 - 1), j - (MAP_C0 - 1))
+             and terrain_at(d, i, j) != "*" and 5 <= i and 5 <= j]
+    d["probe_sq"] = r.choice(cands)
+    return d
 
 
 def walk(d: dict, n: int | None = None) -> list[tuple[int, int]]:
@@ -78,6 +88,7 @@ def terrain_at(d, i, j):
 
 
 TIDE_PERIOD, HIGH_TIDE = 4, (2, 3)
+MAP_R0, MAP_C0 = 3, 2          # sheet row/column of map square A1 (GridCanvas top=3, left=2)
 
 
 def tide_bfs(d, high=HIGH_TIDE, use_tide=True, wait=True):
@@ -138,10 +149,11 @@ def make_case(seed: int = 7) -> Case:
                  "Replay your own log, move by move from ▶, to find out where you went before the storm.",
                  "Work out what that walk cost you and which gems were within reach.",
                  "Find the quickest way to the castle on foot."],
-        rules=["Map coordinates use the rulers: columns A..AD, rows 1..30 (e.g. C7), not the Excel cell address.",
+        rules=["Map coordinates use the rulers: columns A..AD, rows 1..30 (e.g. C7), not the Excel cell address "
+               "(the map doesn't start at the sheet's A1). Easiest: INDEX(Map, row, column), e.g. C7 = INDEX(Map, 7, 3).",
                "The map grid itself is the named range Map (30×30). Use it for counts: the legend and rulers "
                "on the Map sheet also contain letters and icons.",
-               "N is up, S is down, E is right, W is left.",
+               "In the Log, Heading N is up, S is down, E is right, W is left (compass W, nothing to do with W water).",
                "A move that would leave the map stops at the edge. Each blocked step still counts as taken and still "
                "costs the energy of the square you're standing on (Level 3).",
                "Icon squares count as their own terrain code '*' with movement cost 1."],
@@ -159,11 +171,18 @@ def make_case(seed: int = 7) -> Case:
          explanation="Count both water codes over the whole Map range (the icons are not water).",
          example="the top row (row 1) contains "
                  f"{sum(v in ('D', 'W') for v in d['grid'][0])} water squares.")
-    l1.q("L1Q2", "What terrain code is at square Q12?", lambda c: c["grid"][11][16], answer_type="text",
-         excel_formula="INDEX(Map,12,17)", example=f"square A1 is '{d['grid'][0][0]}'.",
-         explanation="Q is the 17th column of the map, so read row 12, column 17 of the Map range.")
+    pi_, pj_ = d["probe_sq"]
+    PQ = label((pi_, pj_))
+    l1.q("L1Q2", f"What terrain code is at square {PQ}?", lambda c: c["grid"][pi_][pj_], answer_type="text",
+         excel_formula=f"INDEX(Map,{pi_ + 1},{pj_ + 1})", example=f"square A1 is '{d['grid'][0][0]}'.",
+         explanation=f"{PQ} is ruler row {pi_ + 1}, column {pj_ + 1}, so read INDEX(Map, {pi_ + 1}, {pj_ + 1}). "
+                     "The sheet cell with that name holds a different square.",
+         misreadings={"read the Excel cell, not the ruler square": lambda c: terrain_at(
+             c.data, pi_ - (MAP_R0 - 1), pj_ - (MAP_C0 - 1))})
 
-    l2 = case.level(2, "The log", "Replay the moves from the captain's log, starting at ▶.",
+    l2 = case.level(2, "The log", "Replay the moves from the captain's log, starting at ▶. Each move is checked "
+                    "step by step: if a step would leave the map you stay put, and the rest of that move's steps are "
+                    "spent standing at the edge.",
                     story_beat="Forty moves in your own scrawl. Past-you clearly knew where they were going. Present-you does not.",
                     breadcrumb="Your boots are full of sand and your legs are screaming. What did past-you put them through?")
     l2.q("L2Q1", "After all 40 moves of the log, which square are you on? (ruler coordinates, e.g. C7)", lambda c: label(walk(c.data)[-1]),
@@ -171,7 +190,7 @@ def make_case(seed: int = 7) -> Case:
          explanation=lambda c: (f"Start at ▶ ({label(c['start'])}). Each move is a straight line, so clamping the "
                                 f"end of each move to rows 1–30 and columns 1–30 is the same as clamping every "
                                 f"step. The route ends at {label(walk(c.data)[-1])}; see the Route sheet."),
-         solution_formula=('LET(dr,SWITCH(Log[Direction],"N",-1,"S",1,0),dc,SWITCH(Log[Direction],"E",1,"W",-1,0),'
+         solution_formula=('LET(dr,SWITCH(Log[Heading],"N",-1,"S",1,0),dc,SWITCH(Log[Heading],"E",1,"W",-1,0),'
                            'p,REDUCE(HSTACK(r0,c0),SEQUENCE(ROWS(Log)),LAMBDA(p,i,HSTACK('
                            'MIN(30,MAX(1,INDEX(p,1)+INDEX(dr,i)*INDEX(Log[Steps],i))),'
                            'MIN(30,MAX(1,INDEX(p,2)+INDEX(dc,i)*INDEX(Log[Steps],i)))))),'
@@ -182,7 +201,8 @@ def make_case(seed: int = 7) -> Case:
                     breadcrumb="Where the log ends, the old gem-compass on your belt starts to tick.")
     l3.q("L3Q1", "What is the total energy spent over the whole log (every single step)?",
          lambda c: sum(COST[terrain_at(c.data, i, j)] for i, j in walk(c.data)),
-         example=f"the first move costs {sum(COST[terrain_at(d, i, j)] for i, j in walk(d, 1))} energy.",
+         example=(f"the first log row ({d['moves'][0][0]} {d['moves'][0][1]}, i.e. {d['moves'][0][1]} single steps) "
+                  f"costs {sum(COST[terrain_at(d, i, j)] for i, j in walk(d, 1))} energy."),
          explanation=("Expand the log into single steps and price the square entered by each one. A step "
                       "blocked at the edge re-enters the same square and is still paid for. The Route sheet "
                       "lists the cost of every move."))
@@ -194,7 +214,7 @@ def make_case(seed: int = 7) -> Case:
         ei, ej = walk(c.data)[-1]
         return sum((i + 1) * 100 + (j + 1) for i, j in c["gems"] if abs(i - ei) + abs(j - ej) <= k)
     l4.q("L4Q1", "Gem checksum: add up row×100 + column (ruler numbers, so A = 1) for every gem within distance 8 of "
-                 "where the log ends.", near_sum,
+                 "where the log ends (that end square itself is distance 0).", near_sum,
          example="a gem on square C7 would add 7×100 + 3 = 703.",
          explanation=lambda c: f"From the Level 2 end square {label(walk(c.data)[-1])}, keep the 💎 with "
                                "|Δrow|+|Δcol| ≤ 8 and add their row×100+column codes.",
@@ -215,7 +235,9 @@ def make_case(seed: int = 7) -> Case:
                     "every step or wait takes 1 step of time. Mountains (M) and deep water (D) are never allowed. "
                     "The tide runs in a 4-step cycle: right after steps 2, 3, 6, 7, 10, 11, … (step number MOD 4 = 2 or 3) "
                     "it is HIGH TIDE and you must not be standing on shallow water (W). After every other step it is "
-                    "low tide and W is fine.",
+                    "low tide and W is fine. You start on ▶ at time 0 (low tide).\n\n"
+                    "Tip: the tide makes time part of where you are. The same square at a different point of the "
+                    "4-step cycle (step MOD 4) is a different situation, so search over (square, step MOD 4).",
                     story_beat="The tide rolls in and out with every step you take. Shallow water is a road one moment "
                                "and a trap the next.")
     tide = lambda c: tide_bfs(c.data)[0]
@@ -244,7 +266,7 @@ def make_case(seed: int = 7) -> Case:
                      "Manhattan distance": "|rows apart| + |columns apart|: steps if you can only move N/S/E/W.",
                      "Checksum": "one number that sums up many (e.g. add up row×100 + column), so it can't be guessed.",
                      "MOD 4": "the remainder after dividing by 4 (used for the tide cycle)."}
-    case.codex = ("L5Q1", "L", 1, 6)
+    case.codex = ("L4Q1", "L", 1, 6)          # a big answer space (L5Q1 was only ~440 plausible values)
     case.icon, case.accent = "🧭", "0E6E6E"
     case.finale = 'All answers in. The castle door creaks open, and the fire is still warm.'
     for _lv in case.levels:
@@ -313,7 +335,7 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
 
     log = b.data_sheet("Log", tab_colour="1F4E78")
     sheets.set_widths(log, {1: 2, 2: 8, 3: 12, 4: 10})
-    sheets.write_table(log, 2, 2, ["Move", "Direction", "Steps"],
+    sheets.write_table(log, 2, 2, ["Move", "Heading", "Steps"],
                        [(k + 1, dirn, n) for k, (dirn, n) in enumerate(d["moves"])], name="Log")
 
     @b.solution

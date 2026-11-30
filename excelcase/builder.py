@@ -29,6 +29,7 @@ from typing import Callable
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .model import Case, Question
@@ -41,8 +42,22 @@ _ANS_COL, _PTS_COL = 10, 11
 _HOW_COL = 12                     # solution file only: 'how it's solved' notes
 
 
+def _link(cell, sheet: str) -> None:
+    """Internal jump link (a workbook location, not an external '#…' URL that some viewers open as a file)."""
+    cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{sheet}'!A1", display=str(cell.value or ""))
+
+
 class CaseBuilder:
-    def __init__(self, case: Case, theme: Theme = DEFAULT_THEME, case_sheet_name: str = "Case"):
+    """practice=None means: practice aids (plausibility lights, season codex) only when the seed is a small,
+    reproducible practice seed. Event builds (secret 64-bit seed) leave them out, because any per-answer check
+    the player can see is also an oracle against our wrong-answer traps."""
+
+    def __init__(self, case: Case, theme: Theme = DEFAULT_THEME, case_sheet_name: str = "Case",
+                 practice: bool | None = None):
+        from .event import PRACTICE_SEED_LIMIT
+        if practice is None:
+            practice = case.seed is None or abs(case.seed) < PRACTICE_SEED_LIMIT
+        self.practice = practice
         if case.accent and theme is DEFAULT_THEME:          # each case can carry its own colour identity
             from dataclasses import replace as _replace
             theme = _replace(theme, accent=case.accent.lstrip("#"), header_fill=case.accent.lstrip("#"))
@@ -56,6 +71,7 @@ class CaseBuilder:
         self.solution_sheets: list[str] = []
         self.solution_purposes: dict[str, str] = {}
         self._in_solution = False
+        self.light_moduli: dict[str, int] = {}
 
     # ---- designer hooks ---------------------------------------------------------
     def data_sheet(self, name: str, gridlines: bool = True, tab_colour: str | None = None) -> Worksheet:
@@ -138,7 +154,7 @@ class CaseBuilder:
             banner(ws, r, "Sheets in this case (click to jump; ↩ in each sheet's top-left corner brings you back)", 2, last, t); r += 1
             for k, name in enumerate(data_sheets):
                 c = ws.cell(r + k // 4, 2 + 2 * (k % 4) + (1 if k % 4 else 0), f"▸ {name}")
-                c.hyperlink = f"#'{name}'!A1"
+                _link(c, name)
                 c.font = Font(name=t.font, color="0563C1", underline="single")
             r += (len(data_sheets) + 3) // 4 + 1
         if case.rules:
@@ -172,8 +188,10 @@ class CaseBuilder:
             par = lv.par_minutes if lv.par_minutes is not None else (
                 case.time_limit_minutes * pts / max(1, sum(q.points for q in case.questions if not self._is_bonus(q))))
             ladder_pts = sorted(sum(q.points for q in l2.questions) for l2 in case.levels if not l2.bonus)
-            stars = 5 if lv.bonus else 1 + min(4, int(4 * ladder_pts.index(pts) / max(1, len(ladder_pts) - 1) + 0.5)) \
-                if pts in ladder_pts else 3
+            lo, hi = (min(ladder_pts), max(ladder_pts)) if ladder_pts else (pts, pts)
+            stars = lv.stars if lv.stars is not None else (
+                4 if lv.bonus else 1 + round(4 * (pts - lo) / max(1, hi - lo)))
+            stars = max(1, min(5, stars))
             chips = ("  ·  " + " · ".join(lv.skills)) if lv.skills else ""
             banner(ws, r, f"{label} – {lv.title}   ({pts} pts · par {max(1, round(par))} min · "
                           f"{'★' * stars}{'☆' * (5 - stars)}){chips}", 2, last, t); r += 1
@@ -219,7 +237,7 @@ class CaseBuilder:
             write_paragraph(ws, r, _PROMPT_FIRST, f"Example: {q.example}", _PROMPT_COLS, style=t.example())
         fh = ws.cell(r, _ANS_COL, q.format_hint())
         apply(fh, font=Font(name=t.font, size=8, italic=True, color=t.muted), alignment=Alignment(horizontal="center", vertical="top"))
-        light = self._sanity_formula(q, a.coordinate)
+        light = self._sanity_formula(q, a.coordinate) if self.practice else None
         if light:
             lc = ws.cell(r, _PTS_COL, light)
             apply(lc, font=Font(name=t.font, size=8, bold=True, color="7F7F7F"), alignment=Alignment(horizontal="center", vertical="top"))
@@ -228,21 +246,34 @@ class CaseBuilder:
     def _sanity_formula(self, q: Question, ref: str) -> str | None:
         """Plausibility light: compares a 1-in-7 fingerprint of the typed answer with the key's. It rules out
         6 of 7 wrong answers but never confirms one. Only for answers with big answer spaces (never helps guessers)."""
-        from .model import codex_value
+        from .model import fingerprint, light_modulus
         ans = q.solve(self.case.ctx)
+        alnum = sum(ch.isalnum() for ch in str(ans))
         auto = (q.answer_type == "number" and not q.tolerance and isinstance(ans, (int, float))
-                and float(ans).is_integer() and abs(ans) >= 1000) or (q.answer_type == "text" and len(str(ans)) >= 6)
+                and float(ans).is_integer() and abs(ans) >= 1000) or (q.answer_type == "text" and alnum >= 6)
         if not (q.sanity if q.sanity is not None else auto):
             return None
-        k = codex_value(ans) % 7
+        wrong = []
+        for fn in (q.misreadings or {}).values():
+            try:
+                wrong.append(fn(self.case.ctx))
+            except Exception:
+                pass
+        mod = light_modulus(ans, wrong)
+        if mod is None:
+            return None                     # no small modulus tells the key from a known mistake: no light
+        k = fingerprint(ans) % mod
+        self.light_moduli[q.id] = mod
         if q.answer_type == "number":
-            val = f"MOD(ROUND({ref},0),7)"
+            val = f"MOD(ROUND({ref},0),{mod})"
         else:
-            # position-weighted letter sum of the letters only (separators ignored), like codex_value
+            # position-weighted sum over letters and digits (0-9 → 1-10, A-Z → 11-36), separators ignored
             ch = f'MID(UPPER({ref}),ROW(INDIRECT("1:"&LEN({ref}))),1)'
+            isd = f'(({ch}>="0")*({ch}<="9"))'
             isl = f'(({ch}>="A")*({ch}<="Z"))'
-            pos = f'MMULT(--(ROW(INDIRECT("1:"&LEN({ref})))>=TRANSPOSE(ROW(INDIRECT("1:"&LEN({ref}))))),{isl})'
-            val = f'MOD(SUMPRODUCT({pos}*{isl}*(CODE({ch})-64)),7)'
+            ok = f'({isd}+{isl})'
+            pos = f'MMULT(--(ROW(INDIRECT("1:"&LEN({ref})))>=TRANSPOSE(ROW(INDIRECT("1:"&LEN({ref}))))),{ok})'
+            val = f'MOD(SUMPRODUCT({pos}*({isd}*(CODE({ch})-47)+{isl}*(CODE({ch})-54))),{mod})'
         return f'=IF({ref}="","",IF(ISERROR({val}),"✗ check",IF({val}={k},"✓ plausible","✗ check")))'
 
     def _render_progress(self) -> None:
@@ -259,13 +290,18 @@ class CaseBuilder:
         for name, ws in self.data_sheets.items():
             if ws["A1"].value in (None, ""):
                 ws["A1"].value = "↩"
-                ws["A1"].hyperlink = f"#'{self.case_ws.title}'!A1"
+                _link(ws["A1"], self.case_ws.title)
                 ws["A1"].font = Font(color="0563C1", bold=True)
 
     # ---- output -----------------------------------------------------------------
     def build(self) -> Workbook:
         self.case.assign_points()
         self._apply_codex()
+        if self.practice:
+            self.case.rules = list(self.case.rules) + [
+                "Practice build: a grey ✓ / ✗ light appears under some answers once you type them. ✗ means that "
+                "answer is definitely wrong; ✓ means only 'not ruled out' (and it does catch the common mistakes). "
+                "Lights are left out of event builds."]
         self._render_case_sheet()
         self._render_progress()
         self._add_back_links()
@@ -279,8 +315,10 @@ class CaseBuilder:
             return
         qid, letter, pos, length = self.case.codex
         q = next(q for q in self.case.questions if q.id == qid)
-        off = codex_offset(q.solve(self.case.ctx), letter)
-        how = ("your answer" if q.answer_type == "number" else
+        from .model import codex_scale
+        sc = codex_scale(q)
+        off = codex_offset(round(q.solve(self.case.ctx) * sc) if sc > 1 else q.solve(self.case.ctx), letter)
+        how = (f"your answer × {sc:,} (as a whole number)" if sc > 1 else "your answer" if q.answer_type == "number" else
                "Σ position × letter value of your answer (A = 1 … Z = 26; e.g. CAB = 1×3 + 2×1 + 3×2 = 11)")
         self.case.ctx.extra["codex_offset"] = off
         self.case.epilogue = (self.case.epilogue + ("\n\n" if self.case.epilogue else "") +

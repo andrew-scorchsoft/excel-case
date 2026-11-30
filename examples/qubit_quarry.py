@@ -231,7 +231,11 @@ def make_case(seed: int = 3) -> Case:
                     "Answers rounded to 4 decimals are accepted within ±0.00006. Ties go to the lowest index."])
     case.ctx.data.update(d)
 
+    K2 = d["k2"]
+    CK = next(k for k in (12, 13, 14, 11) if abs(k - K2) > 1)          # checkpoints never sit on/next to K2 (leak)
+    CK2 = next(k for k in (24, 25, 23, 26) if abs(k - K2) > 1)
     l1 = case.level(1, "Wiring", "Follow steps 1–8 (only X, CNOT and SWAP), which simply move BERTHA between basis indices.",
+                    points=60,
                     story_beat="Warm-up: BERTHA's first eight steps are plain old bit-flips. No quantum weirdness yet.",
                     breadcrumb="Step 9 on the printout reads 'H'. The engineers' sticky note says: 'here be dragons'.")
     l1.q("L1Q1", "How many two-qubit gates (CNOT, CZ, SWAP) does the whole circuit contain?",
@@ -251,8 +255,9 @@ def make_case(seed: int = 3) -> Case:
     nz = lambda k: int(np.sum(np.abs(run(circ, N_Q, k)) > 1e-9))
     alive = lambda k: int(sum(i for i, a in enumerate(run(circ, N_Q, k)) if abs(a) > 1e-9))
     # checkpoint step where the alive set changes on both sides, so an off-by-one step gives a different answer
-    K2 = d["k2"]
-    l2 = case.level(2, "Superposition", f"Run the circuit up to step {K2} and find which indices are 'alive' (non-zero).",
+    l2 = case.level(2, "Superposition", f"Run the circuit up to step {K2} and find which indices are 'alive' (non-zero). "
+                    "This is where you build your simulator: one formula pattern per gate type, applied one row "
+                    "(step) at a time. Everything after this reuses it.", points=200,
                     story_beat="Each H gate splits BERTHA's attention in two. She is now, technically, digging in several places at once.",
                     breadcrumb="Some amplitudes on your sheet have turned negative. That's not a bug. Probably.")
     l2.q("L2Q1", f"After step {K2}, add up the indices of every basis state with a non-zero amplitude.", lambda c: alive(K2),
@@ -266,20 +271,20 @@ def make_case(seed: int = 3) -> Case:
                            'm,SWITCH(g,"H",{1,1;1,-1}/SQRT(2),"X",{0,1;1,0},"Z",{1,0;0,-1},"RY",LET(h,RADIANS(INDEX(Circuit[Angle],k))/2,'
                            '{1,0;0,1}*COS(h)+{0,-1;1,0}*SIN(h)),0), ... ))'))
 
-    l3 = case.level(3, "Interference", "Run the whole circuit and report one amplitude, sign included.",
+    l3 = case.level(3, "Interference", "Run the whole circuit and report one amplitude, sign included.", points=200,
                     story_beat="Positive and negative amplitudes cancel like waves, which is how BERTHA rules out bad dig sites.",
                     breadcrumb="The amplitudes are set. Time to see what BERTHA would actually do if you pressed 'measure'.")
-    a0 = run(circ, N_Q, 12)[0]
     l3.q("L3Q1", f"After the full circuit, what is the amplitude of index {d['amp_probe']}? (4 dp, keep the sign)",
          lambda c: round(float(final[c['amp_probe']]), 4), tolerance=0.00006,
-         example=(lambda cp: f"checkpoints for index {cp}: {run(circ, N_Q, 12)[cp]:+.4f} after step 12, "
-                             f"{run(circ, N_Q, 24)[cp]:+.4f} after step 24 and {final[cp]:+.4f} after step 36.")(
-             next((i for i in range(2 ** N_Q) if i != d["amp_probe"] and min(abs(run(circ, N_Q, 12)[i]),
-                   abs(run(circ, N_Q, 24)[i]), abs(final[i])) > 0.05), 0)),
+         example=(lambda cp: f"checkpoints for index {cp}: {run(circ, N_Q, CK)[cp] + 0.0:+.4f} after step {CK}, "
+                             f"{run(circ, N_Q, CK2)[cp] + 0.0:+.4f} after step {CK2} and {final[cp] + 0.0:+.4f} after step {STEPS}.")(
+             next((i for i in range(2 ** N_Q) if i != d["amp_probe"] and min(abs(run(circ, N_Q, CK)[i]),
+                   abs(run(circ, N_Q, CK2)[i]), abs(final[i])) > 0.05),
+                  next(i for i in range(2 ** N_Q) if i != d["amp_probe"] and abs(final[i]) > 0.05))),
          explanation=lambda c: (f"Run all {STEPS} steps and read index {c['amp_probe']}: {final[c['amp_probe']]:+.6f}. "
                                 "A sign error in Z, CZ or RY shows up here first (column 36 of State trace)."))
 
-    l4 = case.level(4, "Measurement", "Turn the final amplitudes into probabilities.",
+    l4 = case.level(4, "Measurement", "Turn the final amplitudes into probabilities.", points=220,
                     story_beat="Square every amplitude and you get BERTHA's odds. Reading them correctly is the job.",
                     breadcrumb="The program was only the warm-up. Under it, the real dig plan: 20 qubits, 1,048,576 seams, 5 of them gems.")
     qp = d["qubit_probe"]
@@ -292,7 +297,7 @@ def make_case(seed: int = 3) -> Case:
     rev = lambda i: int(format(i, f"0{N_Q}b")[::-1], 2)
     l4.q("L4Q2", "BERTHA's average dig site: what is Σ index × probability over all 32 indices? (4 dp)",
          lambda c: round(float(np.dot(np.arange(2 ** N_Q), probs)), 4), tolerance=0.00006,
-         example=f"after step 12 it would be {float(np.dot(np.arange(2 ** N_Q), run(circ, N_Q, 12) ** 2)):.4f}.",
+         example=f"after step {CK2} it would be {float(np.dot(np.arange(2 ** N_Q), run(circ, N_Q, CK2) ** 2)):.4f}.",
          explanation=lambda c: f"SUMPRODUCT(SEQUENCE(32)−1, final²) = {float(np.dot(np.arange(2 ** N_Q), probs)):.4f}. "
                                f"The most likely single index is {int(np.argmax(probs))}.",
          solution_formula="SUMPRODUCT(SEQUENCE(32)-1, final^2)",
@@ -300,13 +305,18 @@ def make_case(seed: int = 3) -> Case:
                       "qubit order reversed": lambda c: round(float(sum(rev(i) * p for i, p in enumerate(probs))), 4)})
 
     l5 = case.level(5, "Grover's search",
-                    f"Grover sheet: {G_Q} qubits ({2 ** G_Q:,} amplitudes). Start with H on every qubit of index 0, "
-                    "then repeat the listed round r times. BERTHA has 16 drill heads: qubits "
+                    f"Grover sheet: {G_Q} qubits ({2 ** G_Q:,} amplitudes). Start from index 0 and apply H to all {G_Q} "
+                    "qubits, then repeat the listed round r times. BERTHA has 16 drill heads: qubits "
                     f"q{G_D}–q{G_Q - 1} say which head a seam belongs to, and her amplifier (the H/X/MCZ part of a "
                     f"round) works inside a head, on qubits q0–q{G_D - 1} only. Success = total probability of the "
                     "marked (gem) indices. A seam's drill head is INT(index / 65,536).",
+                    points=320,
                     story_beat="Each 'amplify' round nudges probability from rock towards gems. Too few and BERTHA "
-                               "digs rubble. Too many and the gems fade back into rock.")
+                               "digs rubble. Too many and the gems fade back into rock. Taped to the Grover sheet is "
+                               "the engineer's note: \"One amplifier pass (the H, X, MCZ, X, H gates) does the same as "
+                               "this, inside each drill head: replace every amplitude a by 2 × (that head's average) − a, "
+                               "then flip every sign. Check it on a 2-qubit toy with your simulator if you don't "
+                               "believe me.\" (Flipping every sign never changes a probability.)")
     RQ = max(range(5, 60), key=lambda k: abs(grov[k] - textbook[k]))      # where the textbook answer is most wrong
     l5.q("L5Q1", f"What is the success probability after r = {RQ} rounds? (4 dp)",
          lambda c: round(grov[RQ], 4), tolerance=0.00006,
@@ -320,7 +330,8 @@ def make_case(seed: int = 3) -> Case:
          solution_formula=f"(3*SIN((2*R+1)*ASIN(SQRT(1/{2 ** G_D})))^2 + SIN((2*R+1)*ASIN(SQRT(2/{2 ** G_D})))^2)/{NB}",
          misreadings={"textbook formula (amplifier on all qubits)": lambda c: round(textbook[RQ], 4)})
     best = int(np.argmax(grov[1:]) + 1)
-    l5.q("L5Q2", f"Which r between 1 and {G_MAX_R} gives the highest success probability?", lambda c: best,
+    l5.q("L5Q2", f"Which r between 1 and {G_MAX_R} gives the highest success probability? (Compare unrounded "
+                 "probabilities; a tie would go to the lower r.)", lambda c: best,
          explanation=lambda c: (f"Heads with one gem peak near r ≈ {round(math.pi / (4 * math.asin(math.sqrt(1 / 2 ** G_D))) - .5)} and the head with "
                                 f"two gems near r ≈ {round(math.pi / (4 * math.asin(math.sqrt(2 / 2 ** G_D))) - .5)}. "
                                 f"Their sum peaks at r = {best} (P = {grov[best]:.6f}). The Grover curve sheet charts "
@@ -339,11 +350,16 @@ def make_case(seed: int = 3) -> Case:
     case.glossary = {"Amplitude": "one number per basis index; it can be negative. Probability = amplitude².",
                      "Basis index": "a whole number 0…2ⁿ−1; its binary digits are the qubits (qubit 0 = last digit).",
                      "Gate": "one step of the program; it rewrites the list of amplitudes by a stated rule.",
-                     "BITAND / BITXOR": "Excel functions that combine the binary digits of two numbers."}
-    case.codex = ("L5Q2", "M", 3, 6)
+                     "BITAND / BITXOR": "Excel functions that combine the binary digits of two numbers.",
+                     "|00110⟩ (ket)": "just a way of writing a basis index in binary, qubit 4 first; |00110⟩ = index 6.",
+                     "Oracle": "the gate that knows where the gems are: it flips the sign of each marked index.",
+                     "MCZ": "multi-controlled Z: flips the sign of indices whose listed bits are all 1.",
+                     "Reflection": "a → 2·average − a: values above the average drop below it by the same amount, and vice versa."}
+    case.codex = ("L4Q2", "M", 3, 6)          # gamer: L5Q2 (~60 possible r) leaked 1-in-2 via the codex
     case.icon, case.accent = "⛏️", "C55A11"
     case.finale = 'All answers in. BERTHA-Q hums, lowers her drill, and strikes gems.'
     for _lv in case.levels:
+        _lv.par_minutes = {1: 3, 2: 10, 3: 4, 4: 4, 5: 9}.get(_lv.number)
         _lv.skills = {1: ['bit logic'], 2: ['simulator build'], 3: ['simulation'], 4: ['probability'], 5: ['insight', 'per-block reflection'], 99: ['overshoot']}.get(_lv.number, [])
     case.design_notes = {
         "Fair difficulty": [

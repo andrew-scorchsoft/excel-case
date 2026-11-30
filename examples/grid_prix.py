@@ -197,7 +197,7 @@ def make_case(seed: int = 5) -> Case:
     grids, res, champ = d["grids"], d["results"], d["champ"]
     dune, glacier, volcano = TRACKS
     case = Case(
-        title="Grid Prix", seed=seed, time_limit_minutes=60,
+        title="Grid Prix", seed=seed, time_limit_minutes=75,
         tagline="Three tracks. Eight racers. One championship. Predict it before the lights go green.",
         hook="The bookies have closed. The only way to know who wins the Grid Prix is to run the whole "
              "championship in your head (or in your spreadsheet) tick by tick.",
@@ -226,14 +226,17 @@ def make_case(seed: int = 5) -> Case:
             "meets a shortcut's sign (Shortcuts sheet) ALWAYS takes it; everyone else stays on the main loop. So each "
             "racer has a fixed lap route, and their lap length = the number of cells on it.",
             "A racer is on cell number (d MOD their lap length) of their own route. At the start, grid slot 1 has d = 0, "
-            "slot 2 has d = −1, slot 3 has d = −2, … (lined up behind the line), and everyone has v = 0.",
-            "New speed: v + acceleration, but no more than top speed (+1 if slipstreaming). Then the surface of the "
-            "cell you are ON applies: SAND caps it at 2; a CORNER caps it at grip + 1; ICE means your speed doesn't "
-            "change at all that tick (no speeding up, no slowing down, even on an icy corner); a BOOST pad sets it "
-            "to the racer's normal top speed + 2 (slipstream does not add to a boost). Then you move forward that "
-            "many cells along your route.",
+            "slot 2 has d = −1, slot 3 has d = −2, … (lined up behind the line), and everyone has v = 0. A racer behind the "
+            "line sits on the last cells of their lap: d = −1 is cell L − 1 of their route, d = −2 is cell L − 2, and so on.",
+            "New speed, decided by the cell you are ON, checked in this order: (1) BOOST pad: speed = normal top "
+            "speed + 2 (slipstream doesn't add). (2) Otherwise ICE: speed doesn't change at all (no speeding up, no "
+            "slowing down, even on an icy corner). (3) Otherwise: v + acceleration, at most top speed (+1 if "
+            "slipstreaming); then SAND caps it at 2 and a CORNER caps it at grip + 1 (on a sandy corner both caps "
+            "apply, so the smaller wins). Then move forward that many cells along your route. Abilities change one "
+            "step: e.g. a Skater skips step (2) and is treated by step (3), corner cap included.",
             "A corner is a cell where YOUR route turns (the direction you come in differs from the direction you leave). "
-            "So the cell where you turn into a shortcut is a corner for you, even if the main loop goes straight there.",
+            "So the cell where you turn into a shortcut is a corner for you, even if the main loop goes straight there; "
+            "and a main-loop turn that your route drives straight through (or skips) is not a corner for you.",
             "Slipstream: if at the start of the tick another racer who is still racing is physically on one of the next "
             "two cells of your route (the same cell on the map, whatever lap or route they are on), your top speed is "
             "1 higher this tick. (Racers may share a cell.)",
@@ -263,7 +266,7 @@ def make_case(seed: int = 5) -> Case:
                      "different ways: with Row/Col from Track data, corner ⇔ (Δrow, Δcol) in ≠ (Δrow, Δcol) out.",
          misreadings={"counting from cell 1": lambda c: cs(dune) + len(dune.main_corners())})
     statcode = lambda: sum((k + 1) * (x.top * 100 + x.acc * 10 + x.grip) for k, x in enumerate(RACERS))
-    l1.q("L1Q3", "Stats checksum: for each racer compute top × 100 + acceleration × 10 + grip from their build, multiply "
+    l1.q("L1Q2", "Stats checksum: for each racer compute top × 100 + acceleration × 10 + grip from their build, multiply "
                  "by their roster number (1–8) and add up.", lambda c: statcode(),
          example=f"{RACERS[0].name}'s build {'-'.join(map(str, RACERS[0].build))} gives top {RACERS[0].top}, acceleration "
                  f"{RACERS[0].acc}, grip {RACERS[0].grip} → {RACERS[0].top * 100 + RACERS[0].acc * 10 + RACERS[0].grip}.",
@@ -271,7 +274,7 @@ def make_case(seed: int = 5) -> Case:
          misreadings={"ROUND instead of INT": lambda c: sum((k + 1) * ((2 + round(2 * x.build[0] / 3)) * 100 +
                       (1 + round(x.build[2] / 4)) * 10 + (1 + round(x.build[1] / 2))) for k, x in enumerate(RACERS))})
     lap_sum = lambda t: sum((k + 1) * len(t.route(x)) for k, x in enumerate(RACERS))
-    l1.q("L1Q2", "Glacier Ring: work out each racer's lap length (cells on their own route). Add up roster number "
+    l1.q("L1Q3", "Glacier Ring: work out each racer's lap length (cells on their own route). Add up roster number "
                  "(1–8, Racers sheet) × lap length.", lambda c: lap_sum(glacier),
          example=f"on the Dune Loop, Tank's lap is {len(dune.route(BY['T']))} cells (he takes the Dune Cut) and Blaze's "
                  f"is {len(dune.route(BY['B']))}.",
@@ -303,9 +306,9 @@ def make_case(seed: int = 5) -> Case:
                 example=f"checkpoints: after tick 20, {BY[sorted(rr.history[19], key=lambda i: -rr.history[19][i][0])[2]].name} "
                         f"is at d = {sorted(v[0] for v in rr.history[19].values())[-3]} and "
                         f"{BY[sorted(rr.history[19], key=lambda i: -rr.history[19][i][0])[5]].name} at d = "
-                        f"{sorted(v[0] for v in rr.history[19].values())[-6]}; after tick 5 the leader is "
-                        f"{BY[max(rr.history[4], key=lambda i: rr.history[4][i][0])].name} "
-                        f"at d = {max(v[0] for v in rr.history[4].values())}.",
+                        f"{sorted(v[0] for v in rr.history[19].values())[-6]}; after tick 5, "
+                        f"{BY[grids[k][0]].name} (slot 1) is at d = {rr.history[4][grids[k][0]][0]}; after tick 10, "
+                        f"{BY[grids[k][-1]].name} (slot 8) is at d = {rr.history[9][grids[k][-1]][0]}.",
                 explanation=lambda c: (f"Simulate all eight together (a ticks × racers grid, every cell reading the "
                                        f"previous tick's row). Winner {BY[rr.order[0]].name} on tick "
                                        f"{rr.finish_tick[rr.order[0]]}. See the replay on the Race replays sheet."),
@@ -350,9 +353,18 @@ def make_case(seed: int = 5) -> Case:
                     story_beat=f"Fans are bored of runaway champions. {zb.name} {zb.icon} volunteers to be re-tuned. "
                                "Careful: stats decide who may take which shortcut, so a new build can change a route.",
                     breadcrumb="")
+    import dataclasses as _dc
+
+    def _routes(b_):
+        t_, a_, g_ = stats_from_build(*b_)
+        x_ = _dc.replace(zb, top=t_, acc=a_, grip=g_, build=tuple(b_))
+        return [len(tr.route(x_)) for tr in TRACKS]
+    RB = next((b_ for b_ in LEGAL if b_ not in (zb.build, LEGAL[0]) and _routes(b_) != _routes(zb.build)), None)
     l6.q("L6Q1", f"Add up the spread over all 36 legal builds for {zb.name}.", lambda c: sum(table.values()),
-         example=f"{zb.name}'s current build {'-'.join(map(str, zb.build))} gives a spread of {table[zb.build]}; build "
-                 f"{'-'.join(map(str, LEGAL[0]))} gives {table[LEGAL[0]]}.",
+         example=(f"{zb.name}'s current build {'-'.join(map(str, zb.build))} gives a spread of {table[zb.build]}; build "
+                  f"{'-'.join(map(str, LEGAL[0]))} gives {table[LEGAL[0]]}"
+                  + (f"; build {'-'.join(map(str, RB))} gives {table[RB]} (careful: it changes {zb.name}'s route)."
+                     if RB else ".")),
          explanation=lambda c: (f"Make the Part A simulator depend on {zb.name}'s stats, then sweep the builds (an Excel "
                                 "Data Table works well). Insight: the 36 builds give only "
                                 f"{len({stats_from_build(*b) for b in LEGAL})} distinct stat lines (INT plateaus), so "
