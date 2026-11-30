@@ -41,6 +41,8 @@ def _tide_matters(d) -> bool:
     variants = [total(use_tide=False)[0], total(high=(0, 1))[0], total(wait=False)[0]]
     ei, ej = walk(d)[-1]
     on_boundary = any(abs(i - ei) + abs(j - ej) == 8 for i, j in d["gems"])   # tests '≤ 8' vs '< 8'
+    if tide_bfs(d)[0].get(d["castle"], 0) < 15:    # the castle should be a real journey, not next door
+        return False
     if (ei, ej) in d["gems"]:            # expert: ending on a gem makes 'within 8' ambiguous to some; avoid it
         return False
     return (castle_ok and len({proper, *variants}) == 4
