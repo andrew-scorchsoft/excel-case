@@ -1,0 +1,152 @@
+"""Low-level worksheet helpers shared by the builder, grids and examples."""
+from __future__ import annotations
+
+import math
+import re
+from typing import Any, Iterable, Sequence
+
+from openpyxl.utils import get_column_letter, quote_sheetname
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.table import Table, TableStyleInfo
+from openpyxl.worksheet.worksheet import Worksheet
+
+from .styles import DEFAULT_THEME, Theme, apply, fill
+
+_NAME_OK = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+
+
+def col(n: int) -> str:
+    return get_column_letter(n)
+
+
+def ref(row: int, column: int, absolute: bool = True) -> str:
+    d = "$" if absolute else ""
+    return f"{d}{col(column)}{d}{row}"
+
+
+def range_ref(r1: int, c1: int, r2: int, c2: int, absolute: bool = True) -> str:
+    return f"{ref(r1, c1, absolute)}:{ref(r2, c2, absolute)}"
+
+
+def add_name(wb, name: str, ws: Worksheet, cell_range: str) -> None:
+    """Workbook-scoped defined name (used for answer cells and data ranges)."""
+    if not _NAME_OK.match(name):
+        raise ValueError(f"invalid defined name {name!r}")
+    dn = DefinedName(name, attr_text=f"{quote_sheetname(ws.title)}!{cell_range}")
+    wb.defined_names[name] = dn
+
+
+def set_widths(ws: Worksheet, widths: dict[int | str, float] | Sequence[float], start: int = 1) -> None:
+    items = widths.items() if isinstance(widths, dict) else enumerate(widths, start)
+    for k, w in items:
+        letter = k if isinstance(k, str) else col(k)
+        ws.column_dimensions[letter].width = w
+
+
+def write_paragraph(ws: Worksheet, row: int, column: int, text: str, width_cols: int,
+                    style: dict | None = None, chars_per_line: int | None = None,
+                    line_height: float = 15.0) -> int:
+    """Merge a block of cells, write wrapped text, and size the row. Returns next row."""
+    ws.merge_cells(start_row=row, start_column=column, end_row=row, end_column=column + width_cols - 1)
+    cell = ws.cell(row, column, text)
+    apply(cell, **(style or DEFAULT_THEME.body()))
+    if chars_per_line is None:
+        total_w = sum((ws.column_dimensions[col(c)].width or 8.43) for c in range(column, column + width_cols))
+        chars_per_line = max(int(total_w * 1.0), 10)
+        f = (style or {}).get("font")
+        if f is not None and (f.b or (f.sz or 11) > 11):       # bold / large text is wider
+            chars_per_line = max(int(chars_per_line * 0.85 * 11 / (f.sz or 11)), 10)
+    lines = sum(max(1, math.ceil(len(part) / chars_per_line)) for part in text.split("\n"))
+    ws.row_dimensions[row].height = max(line_height, lines * line_height)
+    return row + 1
+
+
+def write_table(ws: Worksheet, top: int, left: int, headers: Sequence[str],
+                rows: Iterable[Sequence[Any]], name: str | None = None,
+                theme: Theme = DEFAULT_THEME, as_excel_table: bool = True,
+                number_formats: dict[str, str] | None = None,
+                style_name: str = "TableStyleMedium2") -> tuple[int, int]:
+    """Write a header + rows block. Optionally register it as a structured Excel Table
+    (so players can use ``Name[Column]`` references). Returns (last_row, last_col)."""
+    for j, h in enumerate(headers):
+        apply(ws.cell(top, left + j, h), **theme.header())
+    r = top
+    for r, row in enumerate(rows, start=top + 1):
+        for j, v in enumerate(row):
+            ws.cell(r, left + j, v)
+    last_col = left + len(headers) - 1
+    if number_formats:
+        for j, h in enumerate(headers):
+            fmt = number_formats.get(h)
+            if fmt:
+                for rr in range(top + 1, r + 1):
+                    ws.cell(rr, left + j).number_format = fmt
+    if as_excel_table and name and r > top:
+        t = Table(displayName=name, ref=range_ref(top, left, r, last_col, absolute=False))
+        t.tableStyleInfo = TableStyleInfo(name=style_name, showRowStripes=True)
+        ws.add_table(t)
+    return r, last_col
+
+
+def write_matrix(ws: Worksheet, top: int, left: int, matrix: Sequence[Sequence[Any]],
+                 number_format: str | None = None) -> tuple[int, int]:
+    for i, row in enumerate(matrix):
+        for j, v in enumerate(row):
+            c = ws.cell(top + i, left + j, v)
+            if number_format:
+                c.number_format = number_format
+    return top + len(matrix) - 1, left + (len(matrix[0]) if matrix else 0) - 1
+
+
+def banner(ws: Worksheet, row: int, text: str, first_col: int, last_col: int,
+           theme: Theme = DEFAULT_THEME, height: float = 22) -> None:
+    ws.merge_cells(start_row=row, start_column=first_col, end_row=row, end_column=last_col)
+    apply(ws.cell(row, first_col, text), **theme.banner())
+    for c in range(first_col, last_col + 1):
+        ws.cell(row, c).fill = fill(theme.accent)
+    ws.row_dimensions[row].height = height
+
+
+def square_row_height(col_width: float) -> float:
+    """Row height (points) that makes a cell of this column width square (Calibri 11, 100% zoom)."""
+    px = col_width * 7 + 5 if col_width >= 1 else col_width * 12
+    return round(px * 0.75, 2)
+
+
+def hide_gridlines(ws: Worksheet) -> None:
+    ws.sheet_view.showGridLines = False
+
+
+# Functions newer than Excel 2007 must be stored as _xlfn.NAME in the file, or Excel (and LibreOffice)
+# show #NAME?. openpyxl writes formulas verbatim, so the builder runs every formula through this.
+FUTURE_FUNCTIONS = (
+    "BITAND BITOR BITXOR BITLSHIFT BITRSHIFT XLOOKUP XMATCH FILTER SORT SORTBY UNIQUE SEQUENCE RANDARRAY LET LAMBDA "
+    "MAP REDUCE SCAN BYROW BYCOL MAKEARRAY ISOMITTED TEXTJOIN TEXTSPLIT TEXTBEFORE TEXTAFTER CONCAT IFS SWITCH MAXIFS "
+    "MINIFS XOR IFNA DAYS ISOWEEKNUM HSTACK VSTACK TOCOL TOROW WRAPROWS WRAPCOLS TAKE DROP CHOOSEROWS CHOOSECOLS "
+    "EXPAND STOCKHISTORY FORECAST.LINEAR STDEV.S STDEV.P COVARIANCE.S PERCENTILE.INC MODE.SNGL NORM.DIST"
+).split()
+_FUT_RE = re.compile(r"(?<![A-Za-z0-9_.])(" + "|".join(re.escape(f) for f in sorted(FUTURE_FUNCTIONS, key=len, reverse=True))
+                     + r")\s*\(", re.IGNORECASE)
+
+
+def xl_formula(f: str) -> str:
+    """Add the _xlfn. prefix to post-2007 functions (idempotent). Leaves string literals alone."""
+    if not isinstance(f, str) or not f.startswith("="):
+        return f
+    parts = f.split('"')
+    for i in range(0, len(parts), 2):                 # even parts are outside string literals
+        parts[i] = _FUT_RE.sub(lambda m: "_xlfn." + m.group(1).upper() + "(", parts[i])
+    return '"'.join(parts)
+
+
+def prefix_future_functions(wb) -> int:
+    n = 0
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for c in row:
+                v = c.value
+                if isinstance(v, str) and v.startswith("=") and c.data_type == "f":
+                    nv = xl_formula(v)
+                    if nv != v:
+                        c.value = nv; n += 1
+    return n
