@@ -477,9 +477,9 @@ def make_case(seed: int = 21) -> Case:
 
     l5 = case.level(5, "The lookouts", story_beat="Legend says the crystals were placed so that each word appears from "
                     "one exact spot and one exact angle. Look from anywhere else and you see glitter.",
-                    rules=["Yaw turns the camera left or right and pitch tilts it up or down, both in degrees. Type "
-                           "them into the two yellow cells on the Viewport sheet (named CAM_YAW and CAM_PITCH). The "
-                           "other camera numbers (R, F, NEAR, FAR, W, H, CX, CY) are listed under them.",
+                    rules=["Yaw (turn left/right) and pitch (tilt up/down) are in degrees. Type them into the two "
+                           "yellow cells on the Viewport sheet (named CAM_YAW and CAM_PITCH). The constants R, F, NEAR, "
+                           "FAR, W, H, CX and CY are listed under them.",
                            "For every crystal (X, Y, Z on the Crystals sheet): X1 = X·cos(yaw) − Z·sin(yaw);  "
                            "Z1 = X·sin(yaw) + Z·cos(yaw);  Y2 = Y·cos(pitch) − Z1·sin(pitch);  depth D = R + "
                            "Y·sin(pitch) + Z1·cos(pitch). Excel's COS and SIN work in radians, so write "
@@ -488,16 +488,14 @@ def make_case(seed: int = 21) -> Case:
                            "NEAR ≤ D ≤ FAR and 1 ≤ U ≤ W and 1 ≤ V ≤ H, otherwise 0. Fill the yellow U, V and Vis "
                            "columns for every crystal: the Viewport then lights each pixel that holds at least one "
                            "visible crystal.",
-                           "Test before you trust it: the Crystals sheet lists the values your camera must give at two "
-                           "test settings.",
-                           "Lookout key = (fastest cost to A) × (fastest cost to B) × (fastest cost to C), your "
-                           "answers to L3Q1, L4Q1 and L4Q2. A lookout's yaw = MOD(key + its Bearing, 360); the "
-                           "bearings are in the Journal.",
-                           f"The pitch was never written down. With the yaw set, try pitch {PITCH_LO}, {PITCH_LO + 1}, "
-                           f"{PITCH_LO + 2} … {PITCH_HI} (whole degrees). At exactly one pitch the screen is clean: "
-                           f"five block letters in screen rows {row_lo}–{row_hi} and every other pixel dark. A degree "
-                           "off, the letters smear and stray dots appear. If no pitch is clean, re-check your three "
-                           "route costs."],
+                           "Test first: the Crystals sheet lists the values your camera must give at two settings.",
+                           "Lookout key = your three fastest costs multiplied together: (cost to A) × (cost to B) × "
+                           "(cost to C), the answers to L3Q1, L4Q1 and L4Q2. A lookout's yaw = MOD(key + its Bearing, "
+                           "360); the bearings are in the Journal.",
+                           f"The pitch was never written down. With the yaw set, try each whole pitch from {PITCH_LO} "
+                           f"to {PITCH_HI}. Exactly one gives a clean screen: five block letters in screen rows "
+                           f"{row_lo}–{row_hi}, every other pixel dark. A degree off, the letters smear and stray dots "
+                           "appear. If no pitch is clean, re-check your three route costs."],
                     description="Build the crystal camera on the Crystals sheet and test it. Then, for each lookout, "
                     f"type its yaw on the Viewport sheet and try every pitch from {PITCH_LO} to {PITCH_HI} until five "
                     "clean letters appear. Last, build the vault code.", points=400)
@@ -863,8 +861,8 @@ def build(seed: int = 21, outdir: str | Path = "out/hollow_mountain"):
             cr.cell(rr, 6, f"=ROUND(CAM_F*{cx1}{rr}/{cd}{rr},0)+VP_CX")
             cr.cell(rr, 7, f"=VP_CY-ROUND(CAM_F*{cy2}{rr}/{cd}{rr},0)")
             cr.cell(rr, 8, f"=IF(AND({cd}{rr}>=CAM_NEAR,{cd}{rr}<=CAM_FAR,F{rr}>=1,F{rr}<=VP_W,G{rr}>=1,G{rr}<=VP_H),1,0)")
-        cr.cell(1, 2).value = "Solution: the camera formulas are filled in (working columns I–L feed U, V, Vis)."
-        cr.cell(1, 2).font = Font(bold=True, color="C00000")
+        cr.cell(1, 2).value, cr.cell(1, HELPER_COL).value = "Solution: camera formulas filled in", "These four feed U, V and Vis"
+        cr.cell(1, 2).font = cr.cell(1, HELPER_COL).font = Font(bold=True, size=10, color="C00000")
         vp["C3"].value, vp["C4"].value = d["cams"][0].yaw, d["cams"][0].pitch
         vp.cell(top + cam.H + 7, 2, "Solution: camera set to lookout A. Try lookout B / C yaw & pitch from the Lookout sheet.") \
             .font = Font(bold=True, color="C00000")
@@ -957,7 +955,7 @@ if __name__ == "__main__":
     print(validate.full_check(builder, paths, make_case=make_case, formulas=False))
     out = Path(paths["player"]).parent
     render.render_sheet(paths["player"], out / "surface.png", sheet="Surface", cell_range="A1:AE27", scale=1.5)
-    render.render_sheet(paths["player"], out / "caves.png", sheet="Caves", cell_range="A1:Z27", scale=1.5)
+    render.render_sheet(paths["player"], out / "caves.png", sheet="Caves", cell_range="A1:AB27", scale=1.5)
     render.render_sheet(paths["solution"], out / "solution_route.png", sheet="Route", scale=1.2)
     render.render_sheet(paths["solution"], out / "solution_lookout.png", sheet="Lookout", scale=1.6)
     render.render_sheet(paths["solution"], out / "solution_design.png", sheet="Design Notes", scale=1.1)

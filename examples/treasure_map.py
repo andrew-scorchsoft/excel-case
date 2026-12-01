@@ -354,8 +354,7 @@ def make_case(seed: int = 7) -> Case:
     l2.q("L2Q1", "After all 40 moves of the log, which square are you on? (ruler coordinates, e.g. C7)", lambda c: label(walk(c.data)[-1]),
          answer_type="text",
          example=f"you start on {label(d['start'])}. After the first {EXM} moves you are on {label(walk(d, EXM)[-1])}"
-                 + (f" ({_n(len(blocked_steps(d, EXM)), 'step')} of those moves "
-                    f"{'was' if len(blocked_steps(d, EXM)) == 1 else 'were'} blocked by the edge)."
+                 + (f" (the map edge blocked {len(blocked_steps(d, EXM))} of their steps)."
                     if blocked_steps(d, EXM) else "."),
          explanation=lambda c: (f"Start at ▶ ({label(c['start'])}). Each move is a straight line, so clamping the "
                                 f"end of each move to rows 1–30 and columns 1–30 is the same as clamping every "
@@ -456,24 +455,24 @@ def make_case(seed: int = 7) -> Case:
     table = {D: live_checksum(d, D, dep, masks) for D in range(LIVE_WINDOW)}
     castle_at = {D: live_arrival(d, D, dep, masks) for D in (0, 3, 13)}
     case.ctx.extra["live_table"] = table
-    EXD = 3
+    _keys = {q.solve(case.ctx) for q in case.questions}          # never quote a number that is another answer
+    EXD = next(D for D in range(3, LIVE_PERIOD) if table[D] not in _keys)
     l6 = case.level(6, "Live tide",
                     "The tide now follows the real clock. Work out the earliest minute you can reach the castle and "
                     "each gem: first leaving ▶ at minute 0, then leaving at a minute that you choose.",
-                    rules=["Time is now in event minutes: minute 0 is the moment the event starts. Level 5's 4-turn "
-                           "tide no longer applies.",
+                    rules=["Time is now in event minutes (minute 0 = the event start). Level 5's 4-turn tide no "
+                           "longer applies. The clock on the Live Tide sheet only shows the island right now: your "
+                           "answers never depend on it.",
                            "Water height at minute m = the TideA value under (m MOD 5) + the TideB value under "
-                           "(m MOD 7), a number from 0 to 3. Both tables are on the Live Tide sheet and are numbered "
-                           "from 0, so in Excel: INDEX(TideA, MOD(m,5)+1) + INDEX(TideB, MOD(m,7)+1).",
+                           "(m MOD 7), from 0 to 3. Both tables are on the Live Tide sheet, numbered from 0, so in "
+                           "Excel: INDEX(TideA, MOD(m,5)+1) + INDEX(TideB, MOD(m,7)+1).",
                            "The Live Tide sheet's map (named range Depths) is the Map with every W replaced by that "
                            "square's depth, 1 to 3. At minute m a shallow-water square is walkable only if its "
                            "depth ≤ 3 − water height at minute m. Deep water and mountains are never walkable; "
                            "sand, grass, forest and icon squares always are.",
                            "You are on ▶ at your departure minute. Every minute you step one square N, S, E or W, "
                            "or wait (waiting on ▶ is fine). A step or wait that begins at minute m ends at minute "
-                           "m + 1, and the square you are on then must be walkable at minute m + 1.",
-                           "The Live Tide sheet's clock is only a viewer of the island right now. Your answers "
-                           "depend on the tables, the depths and the departure minute, nothing else."],
+                           "m + 1, and the square you are on then must be walkable at minute m + 1."],
                     story_beat="Smoke from the castle is thinning. Down on the beach the sea breathes in and out "
                                "with the clock on the wall: a channel that is a road now may be a river in five minutes.")
     l6.q("L6Q1", "Warm-up: leave ▶ at event minute 0. Live-tide checksum = the earliest event minute at which you "
@@ -546,6 +545,9 @@ def make_case(seed: int = 7) -> Case:
             "L3: expand moves into single steps and price each square entered: the first time per-step detail matters.",
             "L4: distance over a 2D array (ROW/COLUMN arithmetic on the whole map), reported as a checksum.",
             "L5: breadth-first search over (square, tide) states. Time is part of the state, which breaks a stock BFS LAMBDA.",
+            "L6: the same search with two changes: a 35-minute cycle (minute MOD 35) instead of 4 turns, and water "
+            "that is walkable by depth. Written to take the departure minute as an input, it answers L6Q1 (D = 0) "
+            "and L6Q2 (the player's own D) alike.",
         ],
         "Why it's designed this way": [
             "The map holds terrain *codes* coloured by conditional formatting, not paint, so it is both a picture and "
@@ -554,7 +556,11 @@ def make_case(seed: int = 7) -> Case:
             "Walking off the map is a deliberate edge case with an explicit rule, the kind of tie-break real "
             "cases are decided on.",
             "Every early level has a worked example, so players can check their formula before using it on the whole log.",
-            "Level points rise 1:2:3:4:5, so finishing L5 is worth more than the first three levels combined.",
+            "Level points rise roughly 1:2:3:4:5:6, so each of the two search levels (L5, L6) is worth about as "
+            "much as the first three levels combined.",
+            "The generator only accepts islands where the log runs into the map edge at least once, the tide "
+            "changes the castle route, and the live tide makes the departure minute matter, so every rule on the "
+            "Case sheet is tested by the data.",
         ],
         "Traps & alternative routes": [
             "Clamping only at the end of the whole log (instead of per move) gives a wrong L2.",
@@ -572,7 +578,7 @@ def make_case(seed: int = 7) -> Case:
             "The amnesia story gives a reason to replay the log (it's your own past) and the castle smoke gives "
             "a reason to want the last level.",
         ],
-        "Difficulty curve": "L1–L2 everyone · L3–L4 confident users · L5 LAMBDA users · Bonus is quick if you know BYCOL.",
+        "Difficulty curve": "L1–L2 everyone · L3–L4 confident users · L5–L6 LAMBDA users · Bonus is quick if you know BYCOL.",
     }
     return case
 
@@ -598,11 +604,30 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
         lg.add(f"{code}  {t}", fill_hex=t)
     lg.add("start", START).add("gem", GEM).add("castle", CASTLE)
     canvas.legend(lg)
+    note_col = 2 + COLS + 1                # the legend's column, below the legend
+    notes = [("How to read this map", True),
+             ("• Every map cell holds one letter (D, W, S, G, F or M), hidden under its colour.", False),
+             ("   Click a cell to see it in the formula bar. Formulas read the letter.", False),
+             ("• An icon cell holds the icon itself (▶, 💎 or 🏰) in place of a letter. Icons sit on land.", False),
+             ("• Squares are named by the grey rulers: A to AD across, 1 to 30 down.", False),
+             ("   These are not Excel's own column letters and row numbers.", False),
+             ("• The 30×30 map (without rulers) is the named range Map: square C7 is INDEX(Map, 7, 3).", False)]
+    for k, (text, head) in enumerate(notes):
+        ws.cell(4 + len(lg.entries) + 1 + k, note_col, text).font = Font(bold=head, size=11 if head else 9,
+                                                                        color="000000" if head else "595959")
 
     log = b.data_sheet("Log", tab_colour="1F4E78")
-    sheets.set_widths(log, {1: 2, 2: 8, 3: 12, 4: 10})
+    sheets.set_widths(log, {1: 4, 2: 8, 3: 12, 4: 10})
     sheets.write_table(log, 2, 2, ["Move", "Heading", "Steps"],
                        [(k + 1, dirn, n) for k, (dirn, n) in enumerate(d["moves"])], name="Log")
+    log.cell(1, 2, "Captain's log").font = Font(bold=True, size=14)
+    for k, (text, head) in enumerate([
+            ("How to read the log (Level 2)", True),
+            (f"• {len(d['moves'])} moves, made in this order, starting on ▶ (see the Map sheet).", False),
+            ("• Heading: N = up the map, S = down, E = right, W = left.", False),
+            ("• Steps: how many squares to go in that direction, one square per step.", False),
+            ("• This is the Excel table Log: Log[Heading], Log[Steps].", False)]):
+        log.cell(2 + k, 6, text).font = Font(bold=head, size=11 if head else 9, color="000000" if head else "595959")
 
     # --- Live Tide: the island right now, driven by the real clock (NOW()) ---
     from openpyxl.formatting.rule import FormulaRule
@@ -612,42 +637,61 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
     lt.cell(1, 2, "LIVE TIDE – the island right now (Level 6). Press F9 (or edit any cell) to refresh the clock.") \
         .font = Font(bold=True, size=13)
     sheets.set_widths(lt, {1: 2, 2: 2.9})
-    labels = [("Event start time (organiser types it, e.g. 14:00)", None), ("Event minute now", None),
-              ("Water height now (0–3)", None)]
-    for k, (lab, _) in enumerate(labels):
-        lt.cell(3 + k, 34, lab).font = Font(bold=True)
-    st = lt.cell(3, 33)
+    V, L = 33, 34                         # value column (AG) and label column (AH), right of the map
+    small = Font(italic=True, size=9, color="595959")
+    for k, lab in enumerate(["← Event start time: type it here as hh:mm, e.g. 14:00. The organiser announces it; "
+                             "practising on your own, type the time you began.",
+                             "Event minute now (stays 0 until a start time is typed)",
+                             "Water height now (0–3)"]):
+        lt.cell(3 + k, L, lab).font = Font(bold=True)
+    st = lt.cell(3, V)
     sheets.input_cells(lt, "AG3", "time", title="Event start time",
                        prompt="The time the event (or your practice run) started, e.g. 14:00. The event minute "
                               "and water height update from it.")
     st.fill = _fill("FFF2CC")
     st.protection = Protection(locked=False)
-    lt.cell(4, 33, '=IF(ISNUMBER(AG3),INT(MOD(MOD(NOW(),1)-AG3,1)*1440),"type a start time")')
-    lt.cell(5, 33, '=IF(ISNUMBER(AG4),INDEX(TideA,MOD(AG4,5)+1)+INDEX(TideB,MOD(AG4,7)+1),0)')
+    # +0.000001 minute: without it the minute can read one too low for an instant at an exact minute boundary
+    lt.cell(4, V, '=IF(ISNUMBER(AG3),INT(MOD(MOD(NOW(),1)-AG3,1)*1440+0.000001),0)')
+    lt.cell(5, V, '=INDEX(TideA,MOD(AG4,5)+1)+INDEX(TideB,MOD(AG4,7)+1)')
     for rr in (4, 5):
-        lt.cell(rr, 33).font = Font(bold=True, size=14, color="1F4E79")
+        lt.cell(rr, V).font = Font(bold=True, size=14, color="1F4E79")
     sheets.add_name(b.wb, "EventStart", lt, "$AG$3")
     sheets.add_name(b.wb, "MinuteNow", lt, "$AG$4")
     sheets.add_name(b.wb, "HeightNow", lt, "$AG$5")
-    lt.column_dimensions["AG"].width = 10
-    lt.cell(7, 33, "Tide tables").font = Font(bold=True, size=12)
-    lt.cell(8, 33, "m MOD 5"); lt.cell(10, 33, "m MOD 7")
+    lt.column_dimensions["AG"].width = 12
+    lt.cell(7, V, "Tide tables").font = Font(bold=True, size=12)
+    lt.cell(7, L + 1, "water height at minute m = the TideA value under (m MOD 5) + the TideB value under "
+                      "(m MOD 7)").font = small
+    lt.cell(8, V, "m MOD 5 ="); lt.cell(10, V, "m MOD 7 =")
     for k in range(5):
-        lt.cell(8, 34 + k, k).font = Font(color="7F7F7F"); lt.cell(9, 34 + k, d["tideA"][k])
+        lt.cell(8, L + k, k).font = Font(color="7F7F7F"); lt.cell(9, L + k, d["tideA"][k])
     for k in range(7):
-        lt.cell(10, 34 + k, k).font = Font(color="7F7F7F"); lt.cell(11, 34 + k, d["tideB"][k])
-    lt.cell(9, 33, "TideA").font = Font(bold=True); lt.cell(11, 33, "TideB").font = Font(bold=True)
+        lt.cell(10, L + k, k).font = Font(color="7F7F7F"); lt.cell(11, L + k, d["tideB"][k])
+    lt.cell(9, V, "TideA").font = Font(bold=True); lt.cell(11, V, "TideB").font = Font(bold=True)
     sheets.add_name(b.wb, "TideA", lt, "$AH$9:$AL$9")
     sheets.add_name(b.wb, "TideB", lt, "$AH$11:$AN$11")
-    lt.cell(13, 33, "Coming up (event minute → water height)").font = Font(bold=True, size=12)
+    EXM_ = 9                              # worked example minute (9 MOD 5 = 4, 9 MOD 7 = 2: two different columns)
+    lt.cell(12, V, f"Example: minute {EXM_} → {EXM_} MOD 5 = {EXM_ % 5} gives TideA {d['tideA'][EXM_ % 5]}, "
+                   f"{EXM_} MOD 7 = {EXM_ % 7} gives TideB {d['tideB'][EXM_ % 7]}, so the water height is "
+                   f"{live_height(d, EXM_)}. Both named ranges are numbered from 0: "
+                   "INDEX(TideA, MOD(m,5)+1) + INDEX(TideB, MOD(m,7)+1).").font = small
+    lt.cell(14, V, "Coming up").font = Font(bold=True, size=12)
+    lt.cell(15, V, "Minute").font = Font(bold=True); lt.cell(15, L, "Height").font = Font(bold=True)
+    lt.cell(15, V).alignment = lt.cell(15, L).alignment = Alignment(horizontal="right")
     for k in range(12):
-        lt.cell(14 + k, 33, f'=IF(ISNUMBER(MinuteNow),MinuteNow+{k},{k})')
-        lt.cell(14 + k, 34, f'=INDEX(TideA,MOD(AG{14 + k},5)+1)+INDEX(TideB,MOD(AG{14 + k},7)+1)')
+        lt.cell(16 + k, V, f'=MinuteNow+{k}')
+        lt.cell(16 + k, L, f'=INDEX(TideA,MOD(AG{16 + k},5)+1)+INDEX(TideB,MOD(AG{16 + k},7)+1)')
     from openpyxl.formatting.rule import ColorScaleRule
-    lt.conditional_formatting.add("AH14:AH25", ColorScaleRule(start_type="num", start_value=0, start_color="DDEBF7",
-                                                              end_type="num", end_value=3, end_color="1F4E79"))
-    lt.cell(27, 33, "Walkable water is pale; flooded water is dark navy. Numbers on water are depths.") \
-        .font = Font(italic=True, size=9, color="7F7F7F")
+    lt.conditional_formatting.add("AH16:AH27", ColorScaleRule(start_type="num", start_value=0, start_color="DDEBF7",
+                                                              end_type="num", end_value=3, end_color="5B9BD5"))
+    for k, text in enumerate([
+            "How to read the map on the left (it is the named range Depths)",
+            "• A number is a shallow-water square (W on the Map sheet) and is its depth, 1 to 3.",
+            "• Pale with a dark number: you can walk on it at this minute. Navy with a white number: flooded at this minute.",
+            "• Solid blue with no number is deep water (the cell holds D): never walkable. Grey is mountain (M): never walkable.",
+            "• Sand, grass, forest and the icons ▶ 💎 🏰 are as on the Map sheet and are always walkable.",
+            "• The colours only show the minute in the box above. For any other minute, use the tide tables."]):
+        lt.cell(29 + k, V, text).font = Font(bold=True, size=11) if k == 0 else small
     dep = depth_map(d)
     cv = GridCanvas(lt, ROWS, COLS, top=3, left=2, cell_size=2.9)
     terrain = {code: t for code, t in COLOURS.items() if code not in ("W", "D")}
@@ -656,14 +700,15 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
             v = d["grid"][i][j]
             c = cv.cell(i, j)
             c.value = dep[i][j] if v == "W" else v
-            c.alignment = Alignment(horizontal="center", vertical="center")
-            c.font = Font(size=7, bold=True)
+            if v == "W":                  # depth numbers are small; icons and terrain keep the canvas default
+                c.alignment = Alignment(horizontal="center", vertical="center")
+                c.font = Font(size=7, bold=True)
     tl = cv.a1(0, 0)
     rng = cv.range.replace("$", "")
     lt.conditional_formatting.add(rng, FormulaRule(formula=[f'AND(ISNUMBER({tl}),{tl}<=3-HeightNow)'],
-                                                   fill=_fill("CFE8F3"), font=Font(color="5B9BD5"), stopIfTrue=True))
+                                                   fill=_fill("CFE8F3"), font=Font(color="1F4E79"), stopIfTrue=True))
     lt.conditional_formatting.add(rng, FormulaRule(formula=[f'ISNUMBER({tl})'],
-                                                   fill=_fill("1F4E79"), font=Font(color="9DC3E6"), stopIfTrue=True))
+                                                   fill=_fill("1F4E79"), font=Font(color="FFFFFF"), stopIfTrue=True))
     cv.conditional_colours({**terrain, "D": "deep"}, hide_values=True)
     for i, j in [*d["gems"], d["start"], d["castle"]]:
         cv.paint(i, j, "sand")
