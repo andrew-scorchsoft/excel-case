@@ -50,6 +50,10 @@ def _tide_matters(d) -> bool:
     near = [(i + 1) * 100 + j + 1 for i, j in d["gems"] if abs(i - ei) + abs(j - ej) <= 8]
     if len(near) < 2 or sum(near) < 650:  # L4Q1 must be a real sum, with enough answer space to carry the codex
         return False                      # (one nearby gem made validate fail with codex-small-space)
+    if len({gem_checksum(d), gem_checksum(d, 7), gem_checksum(d, chebyshev=True)}) < 3:
+        return False                      # each listed L4Q1 mistake must give its own wrong answer
+    if gem_distance_total(d) == gem_distance_total(d, euclid=True):
+        return False                      # same for L4Q2
     best = tide_bfs(d)[0]
     if best.get(d["castle"], 0) < 15:    # the castle should be a real journey (and reachable), not next door
         return False
@@ -116,6 +120,26 @@ def _example_moves(d: dict) -> int:
         if blocked_steps(d, kk):
             return kk
     return k
+
+
+def gem_checksum(d: dict, k: int = 8, chebyshev: bool = False) -> int:
+    """L4Q1: sum of row×100 + column over the gems within distance k of the log's end square."""
+    ei, ej = walk(d)[-1]
+    dist = (lambda i, j: max(abs(i - ei), abs(j - ej))) if chebyshev else (lambda i, j: abs(i - ei) + abs(j - ej))
+    return sum((i + 1) * 100 + (j + 1) for i, j in d["gems"] if dist(i, j) <= k)
+
+
+def gem_distance_total(d: dict, euclid: bool = False) -> int:
+    """L4Q2: total distance from ▶ to every gem (Manhattan; the Euclidean total, rounded, is a listed mistake)."""
+    si, sj = d["start"]
+    if euclid:
+        return round(sum(((i - si) ** 2 + (j - sj) ** 2) ** 0.5 for i, j in d["gems"]))
+    return sum(abs(i - si) + abs(j - sj) for i, j in d["gems"])
+
+
+def targets_total(d: dict, first: dict) -> int:
+    """Level 6 checksum from a {square: earliest arrival} table: castle + every gem, unreachable = 0."""
+    return first.get(d["castle"], 0) + sum(first.get(g, 0) for g in d["gems"])
 
 
 def label(pos) -> str:
@@ -259,8 +283,7 @@ def live_arrival(d, D: int, dep=None, masks=None) -> int | None:
 
 def live_checksum(d, D: int, dep=None, masks=None) -> int:
     """Castle arrival minute + earliest minute at every gem (unreachable gems count 0)."""
-    f = live_first(d, D, dep, masks)
-    return f.get(d["castle"], 0) + sum(f.get(g, 0) for g in d["gems"])
+    return targets_total(d, live_first(d, D, dep, masks))
 
 
 def choose_live_tide(d, seed: int, max_tables: int = 4) -> bool:
@@ -286,8 +309,12 @@ def choose_live_tide(d, seed: int, max_tables: int = 4) -> bool:
         if None in travel:
             continue
         travel = [t - D for D, t in enumerate(travel)]
-        sums = {f[d["castle"]] + sum(f.get(g, 0) for g in d["gems"]) for f in firsts}
-        if len(set(travel)) >= 5 and max(travel) - min(travel) >= 6 and len(sums) >= LIVE_PERIOD - 3:
+        sums = {targets_total(d, f) for f in firsts}
+        if not (len(set(travel)) >= 5 and max(travel) - min(travel) >= 6 and len(sums) >= LIVE_PERIOD - 3):
+            continue
+        mistakes = {targets_total(d, tide_bfs(d)[0]),           # L6Q1's listed mistakes must each give their own
+                    targets_total(d, gen.bfs(d["grid"], d["start"], lambda v: v not in ("M", "D")))}   # wrong answer
+        if len(mistakes | {targets_total(d, firsts[0])}) == 3:
             d["live_travel"] = travel
             return True
     return False
@@ -336,9 +363,15 @@ def make_case(seed: int = 7) -> Case:
          example="the top row (row 1) contains "
                  f"{sum(v in ('D', 'W') for v in d['grid'][0])} water squares.")
     pi_, pj_ = d["probe_sq"]
+    # worked example for L1Q2: a terrain letter (not an icon) that changes if row and column are swapped
+    EX1 = next(((i, j) for i in range(4, ROWS) for j in range(1, 4)
+                if terrain_at(d, i, j) != "*" and terrain_at(d, j, i) not in ("*", d["grid"][i][j])
+                and (i, j) != (pi_, pj_)), (0, 1))
     PQ = label((pi_, pj_))
     l1.q("L1Q2", f"What terrain code is at square {PQ}?", lambda c: c["grid"][pi_][pj_], answer_type="text",
-         excel_formula=f"INDEX(Map,{pi_ + 1},{pj_ + 1})", example=f"square A1 is '{d['grid'][0][0]}'.",
+         excel_formula=f"INDEX(Map,{pi_ + 1},{pj_ + 1})",
+         example=f"square {label(EX1)} (column {sheets.col(EX1[1] + 1)}, row {EX1[0] + 1}) is "
+                 f"'{d['grid'][EX1[0]][EX1[1]]}', read with INDEX(Map, {EX1[0] + 1}, {EX1[1] + 1}).",
          explanation=f"{PQ} is ruler row {pi_ + 1}, column {pj_ + 1}, so read INDEX(Map, {pi_ + 1}, {pj_ + 1}). "
                      "The sheet cell with that name holds a different square.",
          misreadings={"read the Excel cell, not the ruler square": lambda c: terrain_at(
@@ -395,9 +428,7 @@ def make_case(seed: int = 7) -> Case:
                            f"gives {len(d['gems'])}."],
                     story_beat="The compass only senses gems within a few squares. Past-you was standing on a fortune.",
                     breadcrumb="From the ridge you see it plainly now: smoke rising from the castle. Someone is home.")
-    def near_sum(c, k=8):
-        ei, ej = walk(c.data)[-1]
-        return sum((i + 1) * 100 + (j + 1) for i, j in c["gems"] if abs(i - ei) + abs(j - ej) <= k)
+    near_sum = lambda c: gem_checksum(c.data)
     l4.q("L4Q1", "Gem checksum: take every gem at distance 8 or less from the square where the log ends (your L2Q1 "
                  "answer) and add up row × 100 + column number for those gems. Ruler numbers: row 7 is 7; column A "
                  "is 1, B is 2, … AD is 30.", near_sum,
@@ -406,16 +437,13 @@ def make_case(seed: int = 7) -> Case:
                                "|Δrow|+|Δcol| ≤ 8 and add their row×100+column codes.",
          solution_formula='SUM((Map="💎")*((ABS(ROW(Map)-ROW(EndCell))+ABS(COLUMN(Map)-COLUMN(EndCell)))<=8)*'
                           '((ROW(Map)-ROW(Map)+ROW(Map)-ROW(INDEX(Map,1,1))+1)*100+COLUMN(Map)-COLUMN(INDEX(Map,1,1))+1))',
-         misreadings={"distance < 8 instead of ≤ 8": lambda c: near_sum(c, 7),
-                      "Chebyshev (king-move) distance": lambda c: sum(
-                          (i + 1) * 100 + (j + 1) for i, j in c["gems"]
-                          if max(abs(i - walk(c.data)[-1][0]), abs(j - walk(c.data)[-1][1])) <= 8)})
-    total_dist = lambda c: sum(abs(i - c["start"][0]) + abs(j - c["start"][1]) for i, j in c["gems"])
+         misreadings={"distance < 8 instead of ≤ 8": lambda c: gem_checksum(c.data, 7),
+                      "Chebyshev (king-move) distance": lambda c: gem_checksum(c.data, chebyshev=True)})
+    total_dist = lambda c: gem_distance_total(c.data)
     l4.q("L4Q2", f"Add up the distances from ▶ to every gem on the island (all {len(d['gems'])} of them).", total_dist,
          example="a gem 3 rows up and 4 columns left of ▶ is at distance 7.",
          explanation="One array formula: SUM over the 💎 cells of ABS(Δrow)+ABS(Δcol) from ▶.",
-         misreadings={"straight-line (Euclidean) distance, rounded": lambda c: round(sum(
-             ((i - c["start"][0]) ** 2 + (j - c["start"][1]) ** 2) ** 0.5 for i, j in c["gems"]))})
+         misreadings={"straight-line (Euclidean) distance, rounded": lambda c: gem_distance_total(c.data, euclid=True)})
 
     l5 = case.level(5, "Low tide", "Find the fewest turns it takes to get from ▶ to each gem while the tide comes "
                     "and goes.\n\n"
@@ -490,11 +518,9 @@ def make_case(seed: int = 7) -> Case:
                                 f"first minute you reach each square. Leaving at 0 the castle is reached at minute "
                                 f"{castle_at[0]} and the checksum is {table[0]}. The Level 5 search needs two changes: "
                                 "a 35-minute cycle instead of 4, and depth-dependent water."),
-         misreadings={"Level 5's 4-step tide instead of the live tide": lambda c: (
-                          lambda b: b.get(c["castle"], 0) + sum(b.get(g, 0) for g in c["gems"]))(tide_bfs(c.data)[0]),
-                      "water height ignored (all shallow water walkable)": lambda c: (
-                          lambda b: b.get(c["castle"], 0) + sum(b.get(g, 0) for g in c["gems"]))(
-                          gen.bfs(c["grid"], c["start"], lambda v: v not in ("M", "D")))})
+         misreadings={"Level 5's 4-turn tide instead of the live tide": lambda c: targets_total(c.data, tide_bfs(c.data)[0]),
+                      "water height ignored (all shallow water walkable)": lambda c: targets_total(
+                          c.data, gen.bfs(c["grid"], c["start"], lambda v: v not in ("M", "D")))})
     DEF_D = 40
     l6.q("L6Q2", "Now leave ▶ at your own departure minute D (the yellow box just above this one). What is the "
                  "live-tide checksum, worked out exactly as in L6Q1 but leaving at minute D? This answer gets no ✔ "
