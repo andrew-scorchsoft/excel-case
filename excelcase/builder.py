@@ -79,6 +79,7 @@ class CaseBuilder:
         self.solution_purposes: dict[str, str] = {}
         self._in_solution = False
         self.light_moduli: dict[str, int] = {}
+        self.briefing_name = "Briefing"               # story, cast, glossary, scoring: one click from the Case sheet
 
     # ---- designer hooks ---------------------------------------------------------
     def data_sheet(self, name: str, gridlines: bool = True, tab_colour: str | None = None) -> Worksheet:
@@ -129,9 +130,11 @@ class CaseBuilder:
         meta = f"Time limit: {case.time_limit_minutes} min   |   Max score: {case.total_points} pts"
         if case.author:
             meta += f"   |   Author: {case.author}"
+        if case.version:
+            meta += f"   |   Sheet version: {case.version}"
         ws.cell(r, 2, meta).font = Font(name=t.font, size=10, color=t.muted)
-        self._progress_row = r + 1                    # live progress meter, filled once answers exist
-        r += 3
+        self._progress_row = 1                        # live progress meter on the frozen top row: always in view
+        r += 2
         r = self._render_quick_start(ws, r, last)
 
         if case.hook:
@@ -147,13 +150,18 @@ class CaseBuilder:
                                     style=dict(font=Font(name=t.font, size=11, bold=True, color=t.text), alignment=WRAP))
             r += 1
         data_sheets = [n for n in self.data_sheets if n not in self.solution_sheets]
-        if data_sheets:
-            banner(ws, r, "Sheets in this case (click to jump; ↩ in each sheet's top-left corner brings you back)", 2, last, t); r += 1
-            for k, name in enumerate(data_sheets):
-                c = ws.cell(r + k // 4, 2 + 2 * (k % 4) + (1 if k % 4 else 0), f"▸ {name}")
-                _link(c, name)
-                c.font = Font(name=t.font, color="0563C1", underline="single")
-            r += (len(data_sheets) + 3) // 4 + 1
+        banner(ws, r, "Sheets in this case (click to jump; ↩ in each sheet's top-left corner brings you back)", 2, last, t); r += 1
+        for k, name in enumerate(data_sheets):
+            c = ws.cell(r + k // 4, 2 + 2 * (k % 4) + (1 if k % 4 else 0), f"▸ {name}")
+            _link(c, name)
+            c.font = Font(name=t.font, color="0563C1", underline="single")
+        r += (len(data_sheets) + 3) // 4
+        # optional background lives on its own sheet, so skimmers reach Level 1 fast and the glossary is one click away
+        c = ws.cell(r, 2, f"▸ {self.briefing_name}")
+        self._briefing_link = c
+        c.font = Font(name=t.font, color="0563C1", underline="single")
+        ws.cell(r, 5, self._briefing_summary() + " (optional reading)").font = Font(name=t.font, italic=True, color=t.muted)
+        r += 2
         if case.rules:
             title = "Rules for every level" if any(lv.rules for lv in case.levels) else "Rules"
             banner(ws, r, title + ("  (each level adds its own new rules when you get there)"
@@ -161,42 +169,6 @@ class CaseBuilder:
             for rule in case.rules:
                 r = write_paragraph(ws, r, 2, f"•  {rule}", last - 1)
             r += 1
-
-        # optional background: collapsed so skimmers go straight to Level 1 (click + in the margin to open)
-        banner(ws, r, "▸ More about this case: story, cast, words used, scoring (optional; click + in the left "
-                      "margin to open)", 2, last, t)
-        r += 1
-        opt_first = r
-        if case.cast:
-            ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=last)
-            cast = "     ".join(f"{icon} {name}: {role}" for icon, name, role in case.cast)
-            apply(ws.cell(r, 2, "Cast:  " + cast), font=Font(name=t.font, size=10, color="404040"), alignment=WRAP)
-            ws.row_dimensions[r].height = 16 * max(1, -(-len(cast) // 110))
-            r += 2
-        if case.story:
-            ws.cell(r, 2, "The story").font = Font(name=t.font, bold=True, size=12, color=t.accent); r += 1
-            for para in case.story.strip().split("\n\n"):
-                r = write_paragraph(ws, r, 2, para.strip(), last - 1)
-            r += 1
-        if case.glossary:
-            ws.cell(r, 2, "Words used in this case").font = Font(name=t.font, bold=True, size=12, color=t.accent); r += 1
-            for term, meaning in case.glossary.items():
-                r = write_paragraph(ws, r, 2, f"{term}: {meaning}", last - 1)
-            r += 1
-        ws.cell(r, 2, "Scoring").font = Font(name=t.font, bold=True, size=12, color=t.accent); r += 1
-        for j, h in enumerate(["Level", "Title", "", "", "", "", "", "", "Questions", "Points"]):
-            if h:
-                apply(ws.cell(r, 2 + j, h), **t.header())
-        r += 1
-        for lv in case.levels:
-            ws.cell(r, 2, "Bonus" if lv.bonus else lv.number)
-            ws.cell(r, 3, lv.title)
-            ws.cell(r, _ANS_COL, len(lv.questions))
-            ws.cell(r, _PTS_COL, sum(q.points for q in lv.questions))
-            r += 1
-        ws.row_dimensions.group(opt_first, r, outline_level=1, hidden=True)
-        ws.sheet_properties.outlinePr.summaryBelow = False
-        r += 1
 
         for lv in case.levels:
             pts = sum(q.points for q in lv.questions)
@@ -248,6 +220,70 @@ class CaseBuilder:
                                                fill=fill(t.accent_light), alignment=WRAP))
         ws.freeze_panes = "A2"
 
+    def _briefing_summary(self) -> str:
+        case = self.case
+        parts = [n for n, have in (("the story", case.story), ("the cast", case.cast),
+                                   ("every special word explained", case.glossary)) if have] + ["the scoring table"]
+        return (", ".join(parts[:-1]) + " and " + parts[-1]) if len(parts) > 1 else parts[0]
+
+    def _render_briefing(self) -> None:
+        """Background a player may want but does not need before Level 1: story, cast, glossary, scoring.
+        (It used to be a collapsed row group on the Case sheet, but Excel cannot expand groups on a protected
+        sheet, so practice players could never open it.)"""
+        t, case = self.theme, self.case
+        ws = self.wb.create_sheet(self.briefing_name, 1)
+        hide_gridlines(ws)
+        set_widths(ws, {1: 4, 2: 30, 3: 100})
+        ws["A1"].value = "↩"
+        _link(ws["A1"], self.case_ws.title)
+        ws["A1"].font = Font(color="0563C1", bold=True)
+        _link(self._briefing_link, self.briefing_name)
+        apply(ws.cell(1, 2, f"{case.icon}  {case.title}: briefing" if case.icon else f"{case.title}: briefing"),
+              font=Font(name=t.font, size=18, bold=True, color=t.accent))
+        ws.row_dimensions[1].height = 28
+        ws.cell(2, 2, "Optional reading. Everything you need to answer is on the Case sheet; this page is the "
+                      "background and a plain-English list of the words the case uses."
+                      + (f"  (Sheet version {case.version})" if case.version else "")).font = Font(
+            name=t.font, italic=True, color=t.muted)
+        r = 4
+        if case.glossary:
+            banner(ws, r, "Words used in this case", 2, 3, t); r += 1
+            for term, meaning in case.glossary.items():
+                ws.cell(r, 2, term).font = Font(name=t.font, bold=True, color=t.accent)
+                ws.cell(r, 2).alignment = WRAP
+                apply(ws.cell(r, 3, meaning), **t.body())
+                ws.row_dimensions[r].height = 15 * max(1, -(-len(term) // 26), -(-len(meaning) // 90))
+                r += 1
+            r += 1
+        if case.story:
+            banner(ws, r, "The story", 2, 3, t); r += 1
+            for para in case.story.strip().split("\n\n"):
+                r = write_paragraph(ws, r, 2, para.strip(), 2, chars_per_line=115)
+            r += 1
+        if case.cast:
+            banner(ws, r, "Cast", 2, 3, t); r += 1
+            for icon, name, role in case.cast:
+                ws.cell(r, 2, f"{icon}  {name}").font = Font(name=t.font, bold=True, color=t.text)
+                ws.cell(r, 2).alignment = WRAP
+                apply(ws.cell(r, 3, role), **t.body())
+                ws.row_dimensions[r].height = 15 * max(1, -(-len(role) // 90))
+                r += 1
+            r += 1
+        banner(ws, r, "Scoring", 2, 3, t); r += 1
+        ladder_total = sum(q.points for q in case.questions if not self._is_bonus(q))
+        for lv in case.levels:
+            pts, n = sum(q.points for q in lv.questions), len(lv.questions)
+            ws.cell(r, 2, f"{'Bonus' if lv.bonus else f'Level {lv.number}'}: {lv.title}").font = Font(name=t.font, bold=True)
+            ws.cell(r, 3, f"{pts} pts  ·  {n} question{'s' if n != 1 else ''}"
+                    + ("  ·  on top of the maximum score" if lv.bonus else "")).font = Font(name=t.font, color=t.text)
+            r += 1
+        ws.cell(r, 2, "Maximum score").font = Font(name=t.font, bold=True, color=t.accent)
+        ws.cell(r, 3, f"{ladder_total} pts" + (" (bonus points are extra)" if any(lv.bonus for lv in case.levels) else "")
+                ).font = Font(name=t.font, bold=True, color=t.accent)
+        r += 2
+        ws.cell(r, 2, "Wrong or empty answers score 0; there is no penalty for a wrong guess.").font = Font(
+            name=t.font, italic=True, color=t.muted)
+
     def _render_quick_start(self, ws: Worksheet, r: int, last: int) -> int:
         """The 30-second version for people who skim: goal, how to answer, how to check, where to go."""
         t, case = self.theme, self.case
@@ -256,16 +292,30 @@ class CaseBuilder:
         bonus = any(lv.bonus for lv in case.levels)
         goal = case.objective or (case.mission[0] if case.mission else case.tagline)
         data = [n for n in self.data_sheets if n not in self.solution_sheets]
+        counts = sorted({len(lv.questions) for lv in case.levels if lv.questions}) or [1]
+        asks = (f"{counts[0]}–{counts[-1]} questions" if counts[0] != counts[-1] else
+                "one question" if counts[0] == 1 else f"{counts[0]} questions")
+        with_ex = sum(1 for q in case.questions if q.example)
+        some = ("Every question shows" if with_ex == len(case.questions) else
+                "Most questions show" if 2 * with_ex >= len(case.questions) else "Some questions show")
         lines = [
             ("🎯  YOUR GOAL", goal),
             ("🪜  HOW IT WORKS", f"{len(ladder)} levels below, each harder than the last" + (", then a bonus" if bonus else "") +
-             f". Every level starts with a bold TASK line, then asks 1–3 questions. You have {case.time_limit_minutes} minutes."),
-            ("✍️  HOW TO ANSWER", "Type each answer into its yellow box (column J). The small grey text under the box tells you "
-             "what to type: a whole number, a decimal, or a short code. One answer per box."),
-            ("🔍  CHECK YOURSELF", "Most questions show an Example (green). Get your method to reproduce it before you trust it."
-             + (" A ✔ appears next to an answer as soon as it is right, and your confirmed score is shown above." if self.verify else "")),
-            ("📂  THE DATA", "Everything you need is in this workbook: " + ", ".join(data) + " (click the links below)."),
+             f". Every level starts with a bold TASK line, then asks {asks}. You have {case.time_limit_minutes} minutes."),
+            ("✍️  HOW TO ANSWER", "Type each answer (a value, or a formula that returns it) into its yellow box in column J. "
+             "The small grey text under the box says what is expected: a whole number, a decimal, or a short code. "
+             + ("Only the yellow boxes on this sheet can be edited, so do your working on the data sheets or on a "
+                "sheet you add." if self.verify else "Do your working on the data sheets or on a sheet you add.")),
+            ("🔍  CHECK YOURSELF", (f"{some} an Example (green). Get your method to reproduce it before you trust it."
+                                   if with_ex else "Read each level's rules closely before you build.")
+             + (" A ✔ appears next to an answer as soon as it is right, and your confirmed score is on the top line."
+                if self.verify else "")),
+            ("📂  THE DATA", "Everything you need is in this workbook: " + ", ".join(data) + " (click the links below)."
+             if data else "Everything you need is on this sheet."),
         ]
+        if case.glossary:
+            lines.append(("📖  NEW WORDS", "Every special word is explained where it is first used. They are all listed again "
+                          f"in plain English on the {self.briefing_name} sheet, with the story and the scoring table."))
         for label, text in lines:
             ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=3)
             apply(ws.cell(r, 2, label), font=Font(name=t.font, size=10, bold=True, color=t.accent),
@@ -315,12 +365,17 @@ class CaseBuilder:
         apply(a, **t.answer())
         from .model import verify_dp
         from .sheets import input_cells
+        key_answer = q.solve(self.case.ctx)
         kind = "text" if q.answer_type != "number" else ("decimal" if q.tolerance else "whole")
-        hint = q.format_hint(q.solve(self.case.ctx))
+        hint = q.format_hint(key_answer)
+        from .sheets import text_answer_format
+        text_fmt = text_answer_format(key_answer) if kind == "text" else None
         input_cells(ws, a.coordinate, kind, title=f"{q.id}: {hint}",
                     prompt=f"Type your answer here: {hint}." + (
-                        " Keep the minus sign if there is one." if kind == "decimal" else ""),
-                    dp=verify_dp(q) if kind == "decimal" else 0)
+                        " Keep the minus sign if there is one." if kind == "decimal" else
+                        " Type or paste the value itself: this box is text, so a formula would not calculate here."
+                        if text_fmt == "@" else ""),
+                    dp=verify_dp(q) if kind == "decimal" else 0, number_format=text_fmt)
         from openpyxl.styles import Protection
         a.protection = Protection(locked=False)
         self.answer_cells[q.id] = a.coordinate
@@ -329,27 +384,41 @@ class CaseBuilder:
         r += 1
         if q.example:
             write_paragraph(ws, r, _PROMPT_FIRST, f"Example: {q.example}", _PROMPT_COLS, style=t.example())
-        fh = ws.cell(r, _ANS_COL, q.format_hint(q.solve(self.case.ctx)))
+        fh = ws.cell(r, _ANS_COL, hint)
         apply(fh, font=Font(name=t.font, size=8, italic=True, color=t.muted), alignment=Alignment(horizontal="center", vertical="top"))
-        if self.verify and not q.dynamic:
-            light = self._verify_formula(q, a.coordinate)
+        if self.verify:
+            light = self._verify_formula(q, a.coordinate, self.param_cells.get(q.id))
         else:
             light = self._sanity_formula(q, a.coordinate) if (self.practice and not q.dynamic) else None
         if light:
             lc = ws.cell(r, _PTS_COL, light)
             apply(lc, font=Font(name=t.font, size=8, bold=True, color="7F7F7F"), alignment=Alignment(horizontal="center", vertical="top"))
-            if self.verify and not q.dynamic:
+            if self.verify:
                 self.verify_cells[q.id] = lc.coordinate
                 from openpyxl.styles import Protection
                 lc.protection = Protection(locked=True, hidden=True)
                 lc.font = Font(name=t.font, size=9, bold=True, color="7F7F7F")
         return r + 1
 
-    def _verify_formula(self, q: Question, ref: str) -> str:
-        """✔ when the typed answer's salted fingerprint matches the key's (same maths as model.answer_digest)."""
+    @staticmethod
+    def _text_ref(q: Question, answer, ref: str) -> str:
+        """All-digit codes (01101110) typed into a 0000-formatted box arrive as numbers: restore the leading zeros."""
+        from .sheets import text_answer_format
+        fmt = text_answer_format(answer) if q.answer_type != "number" else None
+        return f'TEXT({ref},"{fmt}")' if fmt and set(fmt) == {"0"} else ref
+
+    def _verify_formula(self, q: Question, ref: str, param_ref: str | None = None) -> str:
+        """✔ when the typed answer's salted fingerprint matches the key's (same maths as model.answer_digest).
+        A clock question (q.dynamic) compares with the fingerprint for the player's chosen parameter."""
         from .model import VERIFY_P as P, answer_digest, verify_dp, verify_salts
         s1, k, s2, s3 = verify_salts(self.verify_salt, q.id)
         target = answer_digest(q, q.solve(self.case.ctx), self.verify_salt)
+        if q.dynamic and param_ref:
+            table = {int(kk): v for kk, v in q.dynamic["table"].items()}
+            keys = sorted(table)
+            digests = ",".join(str(answer_digest(q, table[kk], self.verify_salt)) for kk in keys)
+            target = f'IFERROR(INDEX({{{digests}}},MATCH({param_ref},{{{",".join(map(str, keys))}}},0)),-2)'
+        cell, ref = ref, self._text_ref(q, q.solve(self.case.ctx), ref)
         if q.answer_type == "number":
             n = f"ROUND(ABS({ref})*10^{verify_dp(q)},0)"
             a = f"INT({n}/10^7)"
@@ -365,7 +434,7 @@ class CaseBuilder:
             h = f'SUMPRODUCT({val}*MOD(({pos}+{s1})^2*{k},{P}))'
             test = "TRUE"
         digest = f"MOD(MOD({h}+{s2},{P})^2+{s3},{P})"
-        return (f'=IF({ref}="","",IF(AND({test},IFERROR({digest},-1)={target}),"✔ correct","✘ not yet"))')
+        return (f'=IF({cell}="","",IF(AND({test},IFERROR({digest},-1)={target}),"✔ correct","✘ not yet"))')
 
     def _sanity_formula(self, q: Question, ref: str) -> str | None:
         """Plausibility light: compares a 1-in-7 fingerprint of the typed answer with the key's. It rules out
@@ -388,6 +457,7 @@ class CaseBuilder:
             return None                     # no small modulus tells the key from a known mistake: no light
         k = fingerprint(ans) % mod
         self.light_moduli[q.id] = mod
+        cell, ref = ref, self._text_ref(q, ans, ref)
         if q.answer_type == "number":
             val = f"MOD(ROUND({ref},0),{mod})"
         else:
@@ -398,7 +468,7 @@ class CaseBuilder:
             ok = f'({isd}+{isl})'
             pos = f'MMULT(--(ROW(INDIRECT("1:"&LEN({ref})))>=TRANSPOSE(ROW(INDIRECT("1:"&LEN({ref}))))),{ok})'
             val = f'MOD(SUMPRODUCT({pos}*({isd}*(CODE({ch})-47)+{isl}*(CODE({ch})-54))),{mod})'
-        return f'=IF({ref}="","",IF(ISERROR({val}),"✗ check",IF({val}={k},"✓ plausible","✗ check")))'
+        return f'=IF({cell}="","",IF(ISERROR({val}),"✗ check",IF({val}={k},"✓ plausible","✗ check")))'
 
     def _render_progress(self) -> None:
         ws, t = self.case_ws, self.theme
@@ -410,9 +480,16 @@ class CaseBuilder:
         score = ""
         if self.verify and self.verify_cells:
             pts = {q.id: q.points for q in self.case.questions}
-            ok = "+".join(f'IF({c}="✔ correct",{pts[qid]},0)' for qid, c in self.verify_cells.items())
+            bonus_ids = {q.id for q in self.case.questions if self._is_bonus(q)}
+            tally = lambda ids: "+".join(f'IF({c}="✔ correct",{pts[qid]},0)'
+                                         for qid, c in self.verify_cells.items() if qid in ids) or "0"
+            ok = tally(set(pts) - bonus_ids)
             right = "+".join(f'({c}="✔ correct")' for c in self.verify_cells.values())
-            score = f'&"     ✔ Confirmed score: "&({ok})&" pts ("&({right})&" of {len(self.verify_cells)} correct)"'
+            max_pts = sum(v for qid, v in pts.items() if qid not in bonus_ids)
+            # bonus points are extra: keep them out of the "of 1000" figure so it can never read 1060 of 1000
+            extra = f'&IF(({tally(bonus_ids)})>0," + "&({tally(bonus_ids)})&" bonus","")' if bonus_ids else ""
+            score = (f'&"     ✔ Confirmed score: "&({ok})&" of {max_pts} pts"{extra}'
+                     f'&"  ("&({right})&" of {len(self.verify_cells)} correct)"')
             if len(self.verify_cells) == n:
                 finale_test = f'({right})={n}'
             else:
@@ -422,6 +499,8 @@ class CaseBuilder:
         c = ws.cell(self._progress_row, 2,
                     f'=IF({finale_test},"★ {finale}","Progress  "&REPT("■",{cnt})&REPT("□",{n}-({cnt}))&"  "&({cnt})&" / {n} answered"){score}')
         c.font = Font(name=t.font, size=11, bold=True, color=t.accent)
+        c.alignment = Alignment(vertical="center")
+        ws.row_dimensions[self._progress_row].height = 20
         if self.verify:
             from openpyxl.styles import Protection
             c.protection = Protection(locked=True, hidden=True)
@@ -430,6 +509,8 @@ class CaseBuilder:
             ws.protection.password = secrets.token_hex(4)
             ws.protection.selectLockedCells = False
             ws.protection.selectUnlockedCells = False
+            ws.protection.formatColumns = False  # players may still widen columns / grow rows to suit their screen
+            ws.protection.formatRows = False
 
     def _add_back_links(self) -> None:
         for name, ws in self.data_sheets.items():
@@ -448,11 +529,17 @@ class CaseBuilder:
                 "answer is definitely wrong; ✓ means only 'not ruled out' (and it does catch the common mistakes). "
                 "Lights are left out of event builds."]
         self._level_rows = {}
+        while self.briefing_name in self.wb.sheetnames:       # a designer's own sheet already uses the name
+            self.briefing_name = "About this case" if self.briefing_name == "Briefing" else self.briefing_name + "_"
         self._render_case_sheet()
+        self._render_briefing()
         self._link_jumps()
         self._render_progress()
         self._add_back_links()
         self.wb.active = 0
+        # edition stamp in the file's own properties (File > Info in Excel), so a renamed copy can still be identified
+        self.wb.properties.title = f"{self.case.title} ({self.case.version})" if self.case.version else self.case.title
+        self.wb.properties.version = self.case.version or None
         return self.wb
 
     def _apply_codex(self) -> None:
@@ -465,11 +552,13 @@ class CaseBuilder:
         from .model import codex_scale
         sc = codex_scale(q)
         off = codex_offset(round(q.solve(self.case.ctx) * sc) if sc > 1 else q.solve(self.case.ctx), letter)
-        how = (f"your answer × {sc:,} (as a whole number)" if sc > 1 else "your answer" if q.answer_type == "number" else
-               "Σ position × letter value of your answer (A = 1 … Z = 26; e.g. CAB = 1×3 + 2×1 + 3×2 = 11)")
+        how = (f"take your answer to {qid} × {sc:,} (as a whole number)" if sc > 1 else
+               f"take your answer to {qid}" if q.answer_type == "number" else
+               f"turn your answer to {qid} into a number, Σ position × letter value (A = 1 … Z = 26; "
+               "e.g. CAB = 1×3 + 2×1 + 3×2 = 11)")
         self.case.ctx.extra["codex_offset"] = off
         self.case.epilogue = (self.case.epilogue + ("\n\n" if self.case.epilogue else "") +
-                              f"SEASON CODEX: take {how} to {qid}, add {off}, and find the remainder after dividing "
+                              f"SEASON CODEX: {how}, add {off}, and find the remainder after dividing "
                               f"by 26 (0 = A, 1 = B, …, 25 = Z). That is letter {pos} of {length} of this season's "
                               f"secret word. Collect all {length} letters across the season's cases.")
 
@@ -493,7 +582,7 @@ class CaseBuilder:
             out["solution"] = sp
         if key:
             kp = path.with_suffix(".key.json")
-            meta = dict(title=self.case.title, seed=self.case.seed,
+            meta = dict(title=self.case.title, seed=self.case.seed, version=self.case.version,
                         total_points=sum(q.points for q in self.case.questions if not self._is_bonus(q)),
                         answer_cells={k: f"{self.case_ws.title}!{v}" for k, v in self.answer_cells.items()},
                         param_cells={k: f"{self.case_ws.title}!{v}" for k, v in self.param_cells.items()},
@@ -510,7 +599,9 @@ class CaseBuilder:
     def _render_solution(self, answers: dict) -> None:
         self._in_solution = True
         t, ws, ctx = self.theme, self.case_ws, self.case.ctx
-        # 1. unmistakable banner on the frozen top row
+        # 1. unmistakable banner on the frozen top row (it replaces the player's progress line)
+        for mr in [m for m in ws.merged_cells.ranges if m.min_row == 1]:
+            ws.unmerge_cells(str(mr))
         ws.merge_cells(start_row=1, start_column=2, end_row=1, end_column=_HOW_COL)
         apply(ws.cell(1, 2, "SOLUTION – contains all answers. Do not give to players before the case is played."),
               font=Font(name=t.font, bold=True, color="FFFFFF", size=12), fill=fill("C00000"))

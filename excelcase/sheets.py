@@ -51,7 +51,9 @@ def write_paragraph(ws: Worksheet, row: int, column: int, text: str, width_cols:
     cell = ws.cell(row, column, text)
     apply(cell, **(style or DEFAULT_THEME.body()))
     if chars_per_line is None:
-        total_w = sum((ws.column_dimensions[col(c)].width or 8.43) for c in range(column, column + width_cols))
+        dims = ws.column_dimensions          # look, don't touch: indexing an unset column would create it at width 13
+        total_w = sum((dims[col(c)].width or 8.43) if col(c) in dims else 8.43
+                      for c in range(column, column + width_cols))
         chars_per_line = max(int(total_w * 0.9), 10)   # err tall: clipped text is worse
         f = (style or {}).get("font")
         if f is not None and (f.b or (f.sz or 11) > 11):       # bold / large text is wider
@@ -152,17 +154,43 @@ def prefix_future_functions(wb) -> int:
     return n
 
 
+_COERCED = re.compile(r"""^\s*(
+      [-+=@].*                                  # formula / sign prefixes
+    | [-+]?(\d[\d,]*(\.\d*)?|\.\d+)([eE][-+]?\d+)?%?   # anything Excel reads as a number (1E5, 12%, 1,000)
+    | true | false
+    | \d{1,4}[-/.:]\d{1,2}([-/.:]\d{1,4})?(\s*[ap]m?)?      # dates, times, fractions typed as 3/4
+    | \d{1,2}[-/\s]?(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*([-/\s]?\d{1,4})?
+    | (jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[-/\s]?\d{1,4}
+    )\s*$""", re.IGNORECASE | re.VERBOSE)
+
+
+def text_answer_format(answer: Any) -> str:
+    """Number format for a box that takes a TEXT answer.
+
+    * ``General`` for ordinary words and codes (PEARL, X10, A01234): typing works, and so does a formula that
+      returns the answer (in a Text-formatted cell Excel shows a typed formula as literal text).
+    * ``0000…`` (one zero per digit) for all-digit codes up to 15 digits such as 01101110: Excel keeps the
+      leading zeros on screen whether the player types the digits or links a formula.
+    * ``@`` (Text) only for the rare answer Excel would otherwise convert (1E5, TRUE, MAR1, 3/4, 16+ digits).
+    """
+    a = str(answer).strip()
+    if a.isascii() and a.isdigit() and len(a) <= 15:
+        return "0" * len(a)
+    return "@" if (not a or _COERCED.match(a)) else "General"
+
+
 # ---- player input cells: right type, right display, a hover prompt and a gentle guard -----------------
 def input_cells(ws: Worksheet, cells: str, kind: str, title: str = "", prompt: str = "",
-                lo: float | None = None, hi: float | None = None, dp: int = 0, strict: bool = True) -> None:
+                lo: float | None = None, hi: float | None = None, dp: int = 0, strict: bool = True,
+                number_format: str | None = None) -> None:
     """Give player-typed cells the right number format and a data-validation rule with an input message.
 
     kind: "whole" | "decimal" | "text" | "time" | "binary". ``cells`` is a range string ("C3:C4 F2").
     Validation only checks what is TYPED; formulas that return values are never blocked. ``strict`` = stop
     (refuse) on a wrong type; otherwise warn and allow."""
     from openpyxl.worksheet.datavalidation import DataValidation
-    fmt = {"whole": "0", "binary": "0", "decimal": "0." + "0" * dp if dp else "0.0###", "text": "@",
-           "time": "hh:mm"}[kind]
+    fmt = number_format or {"whole": "0", "binary": "0", "decimal": "0." + "0" * dp if dp else "0.0###",
+                            "text": "@", "time": "hh:mm"}[kind]
     for part in cells.split():
         for row in ws[part] if ":" in part else [[ws[part]]]:
             for c in row:

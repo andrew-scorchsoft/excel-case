@@ -29,6 +29,8 @@ STAIR_FLOORS = 100
 CROWN_W = 15
 BIG_TRAFFIC = 10 ** 12
 BIG_CROWN = 10 ** 14          # 15 digits: Excel keeps only 15 significant digits (panel catch)
+EXCEL_MAX = 10 ** 15          # answers must stay below this: 15 digits is all Excel shows (and all an answer box takes)
+DICE_FLOORS = (40, 70)        # bonus: the Stairwell floors read as one binary number
 L1_RULES = [45, 57, 73, 105, 106, 124, 137, 147, 169, 193, 210, 225]
 MYSTERY_RULES = [18, 22, 26, 41, 45, 54, 57, 60, 62, 73, 75, 86, 89, 101, 105, 106, 110, 122, 124, 126,
                  129, 131, 135, 137, 146, 147, 149, 150, 153, 161, 165, 169, 182, 193, 195, 225]
@@ -39,12 +41,38 @@ def bits_row(r, n, p=0.5):
     return [1 if r.random() < p else 0 for _ in range(n)]
 
 
+def column_reading(rows, col, first, last):
+    """Column `col` (1-based) on floors first..last as a binary number, floor `first` = most significant bit."""
+    return int("".join(str(rows[f][col - 1]) for f in range(first, last + 1)), 2)
+
+
+def dice_readings(stairs, nowrap, col):
+    """The bonus answer for one column, followed by what each classic slip would give instead."""
+    a, b = DICE_FLOORS
+    key = column_reading(stairs, col, a, b)
+    return [key, int(format(key, f"0{b - a + 1}b")[::-1], 2), column_reading(nowrap, col, a, b),
+            column_reading(stairs, col, a + 1, b + 1)]
+
+
+def crown_target(r, c0, mu, lam, tries=60):
+    """A 15-digit Crown floor whose residue lands in the lead-in, so that forgetting the lead-in is wrong. The
+    checksums of the true floor and of both classic slips must all differ (they are only 0-120, so a chance
+    tie is common: about 1 seed in 15 used to produce a case where a wrong method scored)."""
+    for _ in range(tries):
+        ct = BIG_CROWN + ((r.randint(1, mu - 1) - BIG_CROWN) % lam)
+        readings = {checksum(floor_at(c0, 30, n)) for n in (ct, ct % lam, mu + (ct - mu) % (mu + lam))}
+        if len(readings) == 3:
+            return ct
+    return None
+
+
 def generate(seed: int) -> dict:
     r = gen.rng(seed)
     d = {}
     # Zone A: the stairwell, Rule 30 from one lit cell
     s0 = [0] * W; s0[W // 2] = 1
     d["stairs"] = run(s0, 30, STAIR_FLOORS)
+    d["stairs_nowrap"] = run(s0, 30, STAIR_FLOORS, wrap=False)
     # Zone B: worn plaque, all 8 neighbourhoods present on the shown floor
     while True:
         rule = r.choice(MYSTERY_RULES)
@@ -58,17 +86,28 @@ def generate(seed: int) -> dict:
     # L1's decoding drill uses a seeded, unfamous rule (gamer: "Rule 110 = 01101110" is public knowledge)
     d["l1_rule"] = r.choice([q for q in L1_RULES if q != rule])
     # bonus: a seeded column read over floors where the wrap has already reached it (not OEIS A051023)
-    d["dice_col"] = r.choice([c for c in range(6, 59) if abs(c - 32) >= 8])
+    cands = [c for c in range(6, 59) if abs(c - 32) >= 8]
+    col = r.choice(cands)
+    # ... and only where the reading really tests the rules: on columns 40-52 the wrap has not yet changed
+    # anything by floor 70, so a build with dark edges scored full marks (and 1 seed in 3 failed validation).
+    # One draw either way, so the rest of the seeded data does not move.
+    good = [c for c in cands if len(set(dice_readings(d["stairs"], d["stairs_nowrap"], c))) == 4]
+    d["dice_col"] = col if col in good else good[cands.index(col) % len(good)]
     d["mystery_rows"] = run(row, rule, 40)          # [shown floor, shown+1, ...]
     # Zone C: traffic decks (Rule 184), density ~0.4, ring
     while True:
         t0 = bits_row(r, W, 0.4)
-        if 20 <= sum(t0) <= 28:
+        if not 20 <= sum(t0) <= 28:
+            continue
+        cur, ff = t0, 0
+        while not is_free_flow_184(cur):
+            cur, ff = step(cur, 184), ff + 1
+        # the reading must test the method: rotating the wrong way, or rotating floor 0 as if there had never
+        # been a jam, has to give a different checksum (a chance tie used to slip through for some seeds)
+        shift = (BIG_TRAFFIC - ff) % W
+        if len({checksum(rotate(cur, shift)), checksum(rotate(cur, -shift)), checksum(rotate(t0, BIG_TRAFFIC))}) == 3:
             break
     d["traffic0"] = t0
-    cur, ff = t0, 0
-    while not is_free_flow_184(cur):
-        cur, ff = step(cur, 184), ff + 1
     d["traffic_free_floor"], d["traffic_free_state"] = ff, cur
     # Zone D: the Sierpinski lift - probes (floor, offset) with floors up to ~2^44
     probes = []
@@ -81,18 +120,23 @@ def generate(seed: int) -> dict:
         x = 2 * k - t + (1 if r.random() < 0.15 else 0)   # some wrong-parity probes
         probes.append((pid, t, x))
     d["probes"] = probes
-    d["lift_floor"] = r.randint(10 ** 8, 10 ** 9)
+    while True:                                    # L5Q2's answer t x 2^(ones-1) must fit in 15 digits
+        d["lift_floor"] = r.randint(10 ** 8, 10 ** 9)
+        if d["lift_floor"] * 2 ** (bin(d["lift_floor"]).count("1") - 1) < EXCEL_MAX:
+            break
     # Zone E: the clockwork crown - Rule 30 on a 15-cell ring, cycle must be findable in ~2,000 floors
     while True:
         c0 = bits_row(r, CROWN_W)
         mu, lam = find_cycle(c0, 30)
         # forgetting the lead-in must actually matter (target index must fall before the loop starts)
-        if 150 <= mu + lam <= 2000 and lam >= 300 and mu >= 20:
+        if not (150 <= mu + lam <= 2000 and lam >= 300 and mu >= 20 and mu != lam):
+            continue
+        # pick the target just above 10^14 so its residue lands *before* the loop starts: then forgetting the
+        # lead-in (target MOD cycle) is genuinely wrong, which the wrong-answer map verifies
+        target = crown_target(r, c0, mu, lam)
+        if target:
             break
-    d["crown0"], d["crown_mu"], d["crown_lam"] = c0, mu, lam
-    # pick the target just above 10^15 so its residue lands *before* the loop starts: then forgetting the
-    # lead-in (target MOD cycle) is genuinely wrong, which the wrong-answer map verifies
-    d["crown_target"] = BIG_CROWN + ((r.randint(1, mu - 1) - BIG_CROWN) % lam)
+    d["crown0"], d["crown_mu"], d["crown_lam"], d["crown_target"] = c0, mu, lam, target
     return d
 
 
@@ -114,28 +158,32 @@ def make_case(seed: int = 30) -> Case:
         story=("In the desert stands a tower that builds itself: the Builder adds one floor per tick, forever. Each "
                "floor is a row of lights, and every light is decided only by the three lights beneath it (below-left, "
                "below, below-right), following the rule number on the zone's plaque. That's Wolfram's code for the "
-               "256 'elementary cellular automata'.\n\n"
+               "256 'elementary cellular automata' (you need nothing about them beyond the rules on this sheet).\n\n"
                "Carved over the door is the Builder's motto: THERE IS NO FASTER WAY TO KNOW THAN TO BUILD. Sometimes "
-               "that's true: some rules are computationally irreducible, and the only way up is the stairs. But "
+               "that's true: some rules are 'computationally irreducible' (nobody knows a shortcut formula), and the "
+               "only way up is the stairs. But "
                "some zones hide lifts: patterns, laws and repetitions that let you jump a trillion floors in one "
                "formula. The tower's owners want readings from floors nobody will ever build. Your job is to know "
                "which zones have lifts.\n\n"
                "The Tower sheet is the Stairwell, ready for you to build. The Skyline sheet shows small sketches of "
-               "four rules. The Zones sheet holds the starting floors of the other zones, and the Probes sheet holds "
-               "the lift's sensor readings."),
+               "four rules. The Zones sheet holds the starting floors of the other zones, and the Probes sheet lists "
+               "the lift's 200 sensors."),
+        objective="Say which lights are on, on chosen floors of a tower that builds itself by a simple rule: build the "
+                  "low floors with a formula, and find a shortcut for the floors far too high to build.",
         mission=["Learn the Builder's rule code and build the Stairwell (Rule 30) floor by floor on the Tower sheet.",
                  "Read a worn plaque: work out which rule turned one floor into the next.",
                  "Predict floors far too high to build in three zones: the Traffic Decks, the Sierpinski Lift and the "
                  "Clockwork Crown. Find the shortcut each zone hides.",
-                 "Report every reading as a checksum: add up the column numbers (1–63) of the lit cells on that floor."],
+                 "Report a floor as its checksum: the column numbers of its lit cells, added up."],
         rules=[
-            "Wolfram code: number the patterns of three lights (below-left, below, below-right) as n = 4·L + 2·C + R, "
-            "from 0 (□□□) to 7 (■■■). The new light is ON exactly when bit n of the rule number is 1, i.e. "
-            "BITAND(rule, 2^n) > 0. Example: Rule 30 = 00011110 in binary, so pattern 001 (n = 1) turns ON and 111 "
-            "(n = 7) turns OFF.",
-            "Floor 0 is the given starting floor. Floor f+1 is computed from floor f.",
-            "Checksum of a floor = the sum of the column numbers of its lit cells. Columns are numbered 1 to 63, "
-            "or 1 to 15 in the Crown.",
+            "The rule code: a floor is a row of lights (1 = lit, 0 = dark). Each light on a new floor reads three "
+            "lights on the floor below: L (below-left), C (directly below) and R (below-right). Work out "
+            "n = 4·L + 2·C + R (0 to 7). The light is ON exactly when BITAND(rule, 2^n) > 0, where rule is the "
+            "zone's rule number. Example: Rule 30 = 2 + 4 + 8 + 16, so a light is ON for n = 1, 2, 3 or 4 and OFF "
+            "for n = 0, 5, 6 or 7 (see the table on the Zones sheet).",
+            "Floor 0 is the given starting floor. Floor f+1 is built from floor f.",
+            "Checksum of a floor = the column numbers of its lit cells, added up. Columns count from 1 on the left "
+            "(lights in columns 2 and 5 give 7).",
         ],
         epilogue=("On the roof there's a single plaque, newer than the rest: RULE 110: UNIVERSAL. Underneath, someone "
                   "has scratched: 'which means no lift will ever reach the top. See you in Season 2.'"))
@@ -143,16 +191,19 @@ def make_case(seed: int = 30) -> Case:
     case.ctx.extra["checksum"] = checksum
 
     # ---------------- L1: the Builder's code ----------------
-    l1 = case.level(1, "The Builder's code", "Decode the rule numbers and start building the Stairwell.", points=60,
-                    story_beat="The ground floor of the Stairwell has a single light on, in the middle (column 32). "
+    l1 = case.level(1, "The Builder's code", "Practise the rule code, then build the first 5 floors of the "
+                    "Stairwell (Rule 30) on the Tower sheet.", points=60,
+                    rules=["Every zone is a ring unless its level says otherwise: column 1 reads the last column as "
+                           "its L, and the last column reads column 1 as its R."],
+                    story_beat="Floor 0 of the Stairwell has a single light on, in the middle (column 32 of 63). "
                                "The plaque says 30.",
                     breadcrumb="Three floors up, the pattern is already lopsided. Rule 30 does not do symmetry.")
     R1 = d["l1_rule"]
-    l1.q("L1Q1", f"Write Rule {R1}'s outputs for the patterns 111, 110, 101, 100, 011, 010, 001, 000, in that order, "
-                 "as an 8-character string of 0s and 1s.",
-         lambda c: format(R1, "08b"), answer_type="text", answer_space=256,
+    l1.q("L1Q1", f"Write the three lights below as L C R. For Rule {R1}, write the new light (1 = ON, 0 = OFF) for "
+                 "111, 110, 101, 100, 011, 010, 001, 000, in that order, as one string of eight 0s and 1s.",
+         lambda c: format(R1, "08b"), answer_type="text", answer_space=256, answer_format="eight 0s and 1s",
          example="Rule 30 gives 00011110.",
-         explanation=f"Rule {R1} in binary is {format(R1, '08b')}. The pattern 111 is bit 7, the most significant, so it comes first.",
+         explanation=f"Rule {R1} in binary is {format(R1, '08b')}. The pattern 111 is n = 7, the most significant bit, so it comes first.",
          misreadings={"reversed bit order": lambda c: format(R1, "08b")[::-1]},
          excel_formula=f'DEC2BIN({R1},8)')
     l1.q("L1Q2", "What is the checksum of Stairwell floor 5?", lambda c: checksum(stairs[5]),
@@ -162,21 +213,26 @@ def make_case(seed: int = 30) -> Case:
                       "Rule 30 mirrored (L and R swapped)": lambda c: checksum(run(stairs[0], 86, 5)[-1])})
 
     # ---------------- L2: the stairwell ----------------
-    l2 = case.level(2, "The stairwell", "Build all 100 floors of the Stairwell on the Tower sheet.", points=120,
-                    rules=["Floors wrap around: the left neighbour of column 1 is column 63, and the right neighbour "
-                           "of column 63 is column 1."],
+    wrap_from = next(f for f in range(STAIR_FLOORS + 1) if stairs[f] != d["stairs_nowrap"][f])
+    l2 = case.level(2, "The stairwell", "Build all 100 floors of the Stairwell (Rule 30) on the Tower sheet.", points=120,
+                    rules=[f"The lights reach the edges of the Tower at floor {wrap_from - 1}, so from floor {wrap_from} "
+                           "the ring rule matters: column 1 reads column 63 as its L, and column 63 reads column 1 "
+                           "as its R."],
                     story_beat="Rule 30 has been studied for forty years, and nobody has found a shortcut. Its centre "
                                "column is random enough that it was once used as a random-number generator. Up the stairs you go.",
                     breadcrumb="Somewhere above you, a plaque has been scratched almost clean. Only two floors of its "
                                "zone are still lit.")
-    nowrap = run(stairs[0], 30, STAIR_FLOORS, wrap=False)
-    l2.q("L2Q1", "What is the checksum of floor 100?", lambda c: checksum(stairs[100]),
-         example=f"checkpoint: floor 20's checksum is {checksum(stairs[20])} and floor 50's is {checksum(stairs[50])}.",
-         explanation="Copy one wrap-aware formula across 63 columns and up 100 floors. The wrap matters from about "
-                     "floor 31, when the pattern reaches the edges.",
+    nowrap = d["stairs_nowrap"]
+    assert wrap_from <= 50 and stairs[50] != nowrap[50]      # the floor-50 checkpoint must test the ring rule
+    l2.q("L2Q1", "What is the checksum of Stairwell floor 100?", lambda c: checksum(stairs[100]),
+         example=f"floor 20 has checksum {checksum(stairs[20])} and floor 50 has checksum {checksum(stairs[50])} "
+                 "(check your build against both).",
+         explanation="Copy one wrap-aware formula across 63 columns and up 100 floors. The wrap matters from "
+                     f"floor {wrap_from}, once the pattern has reached the edges.",
          misreadings={"no wrap-around (edges are dark)": lambda c: checksum(nowrap[100]),
                       "off by one floor (floor 99)": lambda c: checksum(stairs[99])})
-    l2.q("L2Q2", "How many lights are on in total across floors 1–100?", lambda c: sum(map(sum, stairs[1:])),
+    l2.q("L2Q2", "How many lights are on in total on Stairwell floors 1 to 100 (do not count floor 0)?",
+         lambda c: sum(map(sum, stairs[1:])),
          explanation="SUM over the whole built block, excluding floor 0.",
          misreadings={"including floor 0": lambda c: sum(map(sum, stairs)),
                       "no wrap-around": lambda c: sum(map(sum, nowrap[1:]))})
@@ -185,38 +241,47 @@ def make_case(seed: int = 30) -> Case:
     mr, mrows = d["mystery_rule"], d["mystery_rows"]
     F = d["mystery_floor"]
     l3 = case.level(3, "The worn plaque", f"The Zones sheet shows floors {F} and {F + 1} of a zone whose plaque is "
-                    "unreadable. Work out its rule, then keep building.", points=150,
+                    f"unreadable. Work out its rule number, then keep building upwards from floor {F + 1}.", points=150,
+                    rules=[f"The worn zone is a ring of 63 columns, like the Stairwell. One rule number built floor "
+                           f"{F + 1} from floor {F}, and builds every floor above them."],
                     story_beat="Two floors, 63 lights each. Every pattern of three lights below appears at least "
                                "once, so the rule is fully determined. You just have to read it.",
                     breadcrumb="Below the worn zone you hear engines: the Traffic Decks, where lights move like cars.")
     l3.q("L3Q1", "What is the worn plaque's rule number (0–255)?", lambda c: mr, answer_space=256,
+         example="a rule that is ON only for n = 0 and n = 7 would be 2^0 + 2^7 = 129.",
          explanation=lambda c: (f"For each n = 4L+2C+R seen on floor {F}, read the light above it on floor {F + 1}; "
                                 f"rule = Σ out(n)·2^n = {mr} ({format(mr, '08b')})."),
          misreadings={"bits read in reverse order": lambda c: int(format(mr, "08b")[::-1], 2),
                       "neighbourhood mirrored (n = 4R+2C+L)": lambda c: sum(
                           rule_table(mr)[4 * (n & 1) + (n & 2) + (n >> 2)] << n for n in range(8))})
-    l3.q("L3Q2", f"Using that rule, what is the checksum of floor {F + 40}?", lambda c: checksum(mrows[40]),
-         example=f"checkpoint: floor {F + 2} has checksum {checksum(mrows[2])}.",
-         explanation="Build 39 more floors from the given floer with the rule from L3Q1.".replace("floer", "floor"))
+    l3.q("L3Q2", f"Keep building with that rule. What is the checksum of floor {F + 40}?", lambda c: checksum(mrows[40]),
+         example=f"floor {F + 2} has checksum {checksum(mrows[2])} (check your rule against it before you build on).",
+         explanation=f"Build 39 more floors above floor {F + 1} with the rule from L3Q1, wrapping like the Stairwell.")
 
     # ---------------- L4: the traffic decks ----------------
     t0 = d["traffic0"]
-    l4 = case.level(4, "The traffic decks", "The Traffic Decks follow Rule 184. Their floor 0 is on the Zones sheet. "
-                    "Predict floors far beyond anything you could build.", points=180,
-                    rules=["Big numbers in Excel: BITAND works up to 2^48 (all floors here fit); DEC2BIN only up to 511 "
-                           "(use it for rule numbers, not floors); MOD can fail on huge values, so n − d·INT(n/d) is the "
-                           "safe remainder."],
-                    story_beat="Read Rule 184 as traffic: a lit cell is a car, and each floor every car moves one "
-                               "cell right if the cell ahead is empty. Jams form, then dissolve...",
+    l4 = case.level(4, "The traffic decks", "The Traffic Decks follow Rule 184; their floor 0 is on the Zones sheet. "
+                    "Build some floors, see what the traffic does, then predict floors far too high to build.", points=180,
+                    rules=["The Traffic Decks are a ring of 63 columns. Rule 184 read as traffic: a lit cell is a car. "
+                           "On each new floor every car moves one cell to the right if that cell was empty on the "
+                           "floor below; otherwise it stays where it is. A car leaving column 63 enters column 1.",
+                           "Big numbers in Excel: every number in this case has 15 digits or fewer, so Excel holds it "
+                           "exactly. BITAND works below 2^48 (all floors here fit). MOD(n, d) gives #NUM! when n is "
+                           "huge compared with d: the safe remainder is n − d·INT(n/d). DEC2BIN stops at 511, so use "
+                           "it for rule numbers only."],
+                    story_beat="Jams form, then dissolve... and the Builder would still have you build every floor "
+                               "to find out what comes next.",
                     breadcrumb="Past the traffic, a glass lift climbs a wall covered in triangles inside triangles.")
     total = sum(t0) * (10 ** 6 + 1)
-    l4.q("L4Q1", "How many lights are on in total across floors 0 to 1,000,000?", lambda c: total,
-         example=f"floor 0's checksum is {checksum(t0)} and floor 3's is {checksum(run(t0, 184, 3)[-1])}.",
+    l4.q("L4Q1", "How many lights are on in total across floors 0 to 1,000,000 (both included)?", lambda c: total,
+         example=f"floor 0 has checksum {checksum(t0)} and floor 3 has checksum {checksum(run(t0, 184, 3)[-1])} "
+                 "(check your build against both).",
          explanation=("Rule 184 conserves cars: a car moves or waits, but never appears or vanishes. Every floor has "
                       f"{sum(t0)} lights, so the total is {sum(t0)} × 1,000,001. That's the first lift."),
          misreadings={"forgot floor 0 (×1,000,000)": lambda c: sum(t0) * 10 ** 6})
-    l4.q("L4Q2", f"What is the checksum of floor {BIG_TRAFFIC:,}?", lambda c: checksum(traffic_at(d, BIG_TRAFFIC)),
-         example=f"checkpoint: floor 100 has checksum {checksum(traffic_at(d, 100))}.",
+    l4.q("L4Q2", f"What is the checksum of floor {BIG_TRAFFIC:,} (that is 10^12)?",
+         lambda c: checksum(traffic_at(d, BIG_TRAFFIC)),
+         example=f"floor 100 has checksum {checksum(traffic_at(d, 100))} (test your shortcut on it first).",
          explanation=lambda c: (f"Fewer than half the cells are cars, so the jams dissolve. From floor "
                                 f"{d['traffic_free_floor']} on, no car is directly behind another, and the whole floor just "
                                 f"shifts one cell right per floor. So floor 10^12 = floor {d['traffic_free_floor']} "
@@ -231,21 +296,23 @@ def make_case(seed: int = 30) -> Case:
     l5 = case.level(5, "The Sierpinski lift",
                     "Decide which of the 200 lift sensors (Probes sheet) are lit, on floors far too high to build.",
                     points=220,
-                    rules=["The Lift zone follows Rule 90 and grows from a single lit cell on a row with no edges (it "
-                           "never wraps).",
-                           "A sensor is (floor, offset): offset x counts cells from that first light (negative = left)."],
-                    story_beat="Rule 90 lights a cell when exactly one of its two diagonal neighbours below is lit. "
-                               "The lift engineer left a note, which you can check on your own small builds: "
-                               "\"floor t + 2^k looks like floor t copied twice, once shifted 2^k left and once 2^k "
-                               "right, with any overlap cancelling out\" (for any t and any power of two 2^k). Worked check: floor 1 is "
-                               "lit at −1 and +1; floor 1 + 2 = 3 is that copied 2 left (−3, −1) and 2 right (1, 3), "
-                               "so floor 3 is lit at −3, −1, 1, 3. Build floors 0–8 yourself and you'll see it hold.",
+                    rules=["The Lift follows Rule 90 (a light is ON when exactly one of its L and R is lit). It grows "
+                           "from a single light on floor 0, on a row with no edges: this zone is not a ring.",
+                           "A sensor names one cell as (floor, offset): offset = columns to the right of that first "
+                           "light (negative = to the left). The sensor is lit if that cell is ON.",
+                           "The lift engineer's note (true; check it on a small build): \"for any floor t and any "
+                           "power of two p (1, 2, 4, 8, …), floor t + p is floor t copied twice, once moved p columns "
+                           "left and once p columns right. A cell lit by both copies is dark.\" Check: floor 1 is "
+                           "lit at −1 and +1, so floor 3 (= 1 + 2) is lit at −3, −1, 1 and 3.",
+                           "MOD gives #NUM! on most floors this big: use n − d·INT(n/d) instead."],
+                    story_beat=f"The sensors sit on floors up to {max(t for _, t, _ in pr) // 10 ** 12} trillion. "
+                               "The Skyline sheet sketches this zone's first 32 floors: try the note there first.",
                     breadcrumb="At the very top, a crown of 15 lights spins in a ring. It has been spinning for a "
                                "very long time.")
-    l5.q("L5Q1", "Add up the sensor IDs of every probe that is lit.", lambda c: sum(lit_ids),
+    l5.q("L5Q1", "Add up the IDs of all the sensors on the Probes sheet that are lit.", lambda c: sum(lit_ids),
          example=(f"sensor (floor 4, offset 4) is {'lit' if lucas_lit(4, 4) else 'dark'} and (floor 4, offset 0) is "
                   f"{'lit' if lucas_lit(4, 0) else 'dark'}. On floor 3 the lit offsets are "
-                  f"{', '.join(str(x) for x in range(-3, 4) if lucas_lit(3, x))}."),
+                  f"{', '.join(str(x).replace('-', '−') for x in range(-3, 4) if lucas_lit(3, x))}."),
          explanation=("Apply the engineer's note to the binary digits of the floor: starting from the single light, each "
                       "1-bit 2^j of t copies the pattern to ±2^j. So cell (t, x) is lit iff x is a sum of ±2^j over "
                       "t's 1-bits, i.e. t + x is even and k = (t + x)/2 uses only t's 1-bits: BITAND(k, t) = k "
@@ -256,9 +323,12 @@ def make_case(seed: int = 30) -> Case:
                                                               if abs(x) <= t and ((t + x) // 2 & (t - (t + x) // 2)) == 0)})
     kk_sum = lambda t: sum((t + x) // 2 for x in range(-t, t + 1, 2) if lucas_lit(t, x)) if t < 4096 else \
         t * 2 ** (bin(t).count("1") - 1)
-    l5.q("L5Q2", f"On Lift floor {LF:,}, number each lit cell by k = (floor + offset) / 2. Add up k over every lit cell.",
+    ex6 = [x for x in range(-6, 7) if lucas_lit(6, x)]
+    l5.q("L5Q2", f"On Lift floor {LF:,}, give every lit cell the number k = (floor + offset) / 2. Add up k over all "
+                 "the lit cells on that floor.",
          lambda c: kk_sum(LF),
-         example=f"floor 6 has lit offsets −6, −2, 2 and 6, so k = 0, 2, 4, 6 and the total is 12.",
+         example=(f"floor 6 is lit at offsets {', '.join(str(x).replace('-', '−') for x in ex6)}, so k = "
+                  f"{', '.join(str((6 + x) // 2) for x in ex6)} and the total is {sum((6 + x) // 2 for x in ex6)}."),
          explanation=lambda c: (f"From the engineer's note, each 1-bit 2^j of the floor number contributes ±2^j to the "
                                 f"offset, so the lit k are exactly the sub-masks of t. There are 2^(number of 1-bits), "
                                 f"and each bit is 'on' in half of them, so Σk = t × 2^(ones − 1) = {kk_sum(LF):,}."),
@@ -266,15 +336,22 @@ def make_case(seed: int = 30) -> Case:
 
     # ---------------- L6: the clockwork crown ----------------
     c0, mu, lam = d["crown0"], d["crown_mu"], d["crown_lam"]
-    l6 = case.level(6, "The clockwork crown", "The Crown is Rule 30 again, on a ring of just 15 cells (wrap-around). "
-                    "Its floor 0 is on the Zones sheet.", points=270,
-                    story_beat="Rule 30 is irreducible, so no formula jumps ahead. But the Crown has only 2^15 possible "
-                               "floors. Sooner or later it must repeat one, and from then on it loops forever.",
+    l6 = case.level(6, "The clockwork crown", "Build the Crown from its floor 0 (Zones sheet) until it starts to "
+                    "repeat itself, then use that to read a floor far too high to build.", points=270,
+                    rules=["The Crown follows Rule 30 on a ring of just 15 columns: column 1 reads column 15 as its L, "
+                           "and column 15 reads column 1 as its R."],
+                    story_beat="Rule 30 has no shortcut formula. But 15 lights can only show 32,768 different "
+                               "patterns, so sooner or later the Crown must show a floor it has shown before, and "
+                               "from then on it loops forever.",
                     breadcrumb="")
-    l6.q("L6Q1", "Eventually the Crown shows a floor it has shown before. What is the number of the first floor that "
-                 "repeats an earlier floor?", lambda c: mu + lam,
-         example="a toy 4-cell ring 1000 under Rule 30 goes 1000 → 1101 → 0001 → 1011 → … and loops "
-                 "after a few floors. Your ring is much longer.",
+    toy = run([0, 0, 1, 0, 0], 30, 12)
+    toy_txt = ["".join(map(str, t)) for t in toy]
+    toy_rep = next(f for f in range(1, len(toy)) if toy[f] in toy[:f])
+    l6.q("L6Q1", "Build upwards from floor 0. What is the number of the first floor whose 15 lights exactly match "
+                 "an earlier floor?", lambda c: mu + lam,
+         example=(f"a toy ring of 5 lights starting {toy_txt[0]} goes {' → '.join(toy_txt[:toy_rep + 1])}. Floor "
+                  f"{toy_rep} is the first to match an earlier floor (floor {toy.index(toy[toy_rep])}), so the toy's "
+                  f"answer would be {toy_rep}."),
          explanation=lambda c: (f"Build floors and look up each floor's pattern (as a 15-character string) among "
                                 f"earlier floors. Floor {mu + lam} is the first repeat (of floor {mu}), so after a "
                                 f"{mu}-floor lead-in the Crown loops every {lam} floors. Stairs, then a lift."),
@@ -283,9 +360,10 @@ def make_case(seed: int = 30) -> Case:
                       "off by one (last new floor)": lambda c: mu + lam - 1})
     CT = d["crown_target"]
     l6.q("L6Q2", f"What is the checksum of Crown floor {CT:,}?", lambda c: checksum(floor_at(c0, 30, CT)),
-         example=f"checkpoint: floor 1,000 has checksum {checksum(floor_at(c0, 30, 1000))}. The loop doesn't necessarily "
-                 "start at floor 0: a few hundred lead-in floors may come first. (Tip: for MOD of very big numbers, "
-                 "n − d·INT(n/d) always works; MOD can return #NUM! in some Excel versions.)",
+         answer_space=121,                         # 15 columns: every checksum from 0 to 120 can occur
+         example=f"floor 1,000 has checksum {checksum(floor_at(c0, 30, 1000))}. The loop does not have to start at "
+                 "floor 0: a few hundred lead-in floors may come first. (For the remainder of a number this big, "
+                 "n − d·INT(n/d) always works; MOD can give #NUM!.)",
          explanation=lambda c: (f"Floor {CT:,} = floor {mu} + (({CT:,} − {mu}) MOD {lam}) = floor "
                                 f"{mu + (CT - mu) % lam}, which you already built. Careful: {CT:,} MOD {lam} = "
                                 f"{CT % lam} lands *before* the loop starts, so you can't skip the lead-in."),
@@ -295,24 +373,32 @@ def make_case(seed: int = 30) -> Case:
 
     # ---------------- bonus ----------------
     DC = d["dice_col"]
-    centre = [stairs[f][DC - 1] for f in range(40, 71)]
-    b = case.level(99, "Wolfram's dice", "Read Rule 30's randomness directly.", bonus=True, points=60)
-    b.q("B1", f"Read the Stairwell's column {DC} on floors 40–70 (31 floors) as a binary number, with floor 40 as the "
-              "most significant bit. What is it in decimal?", lambda c: int("".join(map(str, centre)), 2),
-        example="three floors reading 1, 0, 1 (top bit first) would be 4 + 0 + 1 = 5.",
-        explanation="BIN → decimal with SUMPRODUCT(bits, 2^(70 − floor)). Wrap-around matters by these floors, so "
-                    "only a correct wrap-aware build gets it.",
-        misreadings={"floor 40 as least significant bit": lambda c: int("".join(map(str, centre[::-1])), 2),
-                     "no wrap-around": lambda c: int("".join(str(nowrap[f][DC - 1]) for f in range(40, 71)), 2),
-                     "floors 41–71": lambda c: int("".join(str(stairs[f][DC - 1]) for f in range(41, 72)), 2)})
+    DA, DB = DICE_FLOORS
+    dice = dice_readings(stairs, nowrap, DC)       # [key, bits reversed, no wrap, one floor late]
+    b = case.level(99, "Wolfram's dice", "Read a random-looking number straight off your finished Stairwell "
+                   "(Level 2).", bonus=True, points=60)
+    b.q("B1", f"Read the Stairwell's column {DC} on floors {DA} to {DB} ({DB - DA + 1} floors) as one binary number: "
+              f"floor {DA} is the first digit (worth 2^{DB - DA}) and floor {DB} is the last (worth 1). What is that "
+              "number in decimal?", lambda c: dice[0],
+        example="three floors reading 1, 1, 0 from the lowest floor up would be 4 + 2 + 0 = 6.",
+        explanation=f"Binary → decimal with SUMPRODUCT(bits, 2^({DB} − floor)). Wrap-around has changed this column "
+                    "by these floors, so only a correct wrap-aware build gets it.",
+        misreadings={f"floor {DA} as least significant bit": lambda c: dice[1],
+                     "no wrap-around": lambda c: dice[2],
+                     f"floors {DA + 1}–{DB + 1}": lambda c: dice[3]})
 
     case.cast = [("🏗️", "The Builder", "adds one floor per tick, forever, and insists there are no shortcuts"),
                  ("🛗", "The lift engineer", "left a note that says otherwise"),
                  ("🧑‍🔬", "You", "hired to read floors nobody will ever build")]
-    case.glossary = {"Floor": "one row of 63 lights; floor f+1 is made from floor f by the zone's rule number.",
-                     "Rule number": "0–255; its 8 binary digits say which 3-light patterns turn a light on.",
+    case.glossary = {"Floor": "one row of lights (63, or 15 in the Crown); floor f+1 is built from floor f by the "
+                              "zone's rule number.",
+                     "Lit / dark": "a light that is ON is the value 1, a light that is OFF is 0.",
+                     "L, C, R": "the three lights a new light reads on the floor below: below-left, directly below, "
+                                "below-right.",
+                     "Rule number": "0–255. It is the sum of 2^n over the patterns n = 4L + 2C + R that turn a light on.",
+                     "Ring (wrap-around)": "the first and last columns of a floor count as neighbours.",
                      "Checksum": "add up the column numbers of the lit cells: one number per floor.",
-                     "Loop (cycle)": "once a finite zone repeats a floor, it repeats the same floors forever."}
+                     "Loop": "once a ring shows a floor it has shown before, it repeats the same floors forever."}
     case.codex = ("L5Q1", "D", 5, 6)          # big answer space (gamer: L6Q2's ~120 checksums leaked 1 in 5)
     case.icon, case.accent = "🏗️", "A0700A"
     case.finale = 'All answers in. The Builder pauses for the first time in a million ticks.'
@@ -356,10 +442,14 @@ def make_case(seed: int = 30) -> Case:
             "Panel round 4 fixes: the 16-digit target floor (Excel truncates past 15 digits) is now 15 digits; the "
             "ambiguous 'start repeating' wording is gone; and examples no longer reveal the laws (the old 25 × 11 total "
             "and the 4/8 power-of-two hints).",
-            "Every rule is on the Case sheet with a worked example (Rule 30 = 00011110). Wrap-around and floor "
-            "numbering are stated, and so is the one zone that doesn't wrap.",
+            "Every rule is on the Case sheet with a worked example (Rule 30 = 2 + 4 + 8 + 16 = 00011110, with the "
+            "full table on the Zones sheet). Wrap-around is stated from Level 1 and repeated per zone, floor "
+            "numbering is stated, and so is the one zone that doesn't wrap.",
             "Each zone has a checkpoint floor computed by real simulation, so a player's 'lift' can be tested against "
             "their 'stairs' before trusting it.",
+            "Every seed is fair, not just the practice one: the generator redraws the traffic start, the Crown's "
+            "target floor and the bonus column until each classic slip gives a different answer from the key, and "
+            "keeps L5Q2 within the 15 digits Excel can show.",
             "Knowing *what* to do (find a shortcut) isn't the same as finding it. The difficulty is discovering "
             "four different reducibility mechanisms in 30 minutes.",
         ],
@@ -398,9 +488,11 @@ def complexity_report() -> ComplexityReport:
 
 
 # ---- workbook --------------------------------------------------------------------------
-def lit_cf(ws, rng, colour, dark="1B1B2F"):
-    ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=["1"], fill=fill(colour), font=Font(color=colour)))
-    ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=["0"], fill=fill(dark), font=Font(color=dark)))
+def lit_cf(ws, rng, colour, dark="1B1B2F", show_values=False):
+    """Colour 1s and 0s. The digits are hidden (same colour as the fill) unless `show_values`."""
+    on, off = ("1B1B2F", "7F7F7F") if show_values else (colour, dark)
+    ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=["1"], fill=fill(colour), font=Font(color=on, bold=show_values)))
+    ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=["0"], fill=fill(dark), font=Font(color=off)))
 
 
 def paint_rows(ws, rows, top, left, colour, dark="1B1B2F", bottom_up=True, cell=1.0, height=None):
@@ -423,30 +515,46 @@ def build(seed: int = 30, outdir: str | Path = "out/irreducible_tower"):
 
     # --- the Tower sheet: the player's building site (floor 0 at the bottom)
     tw = b.data_sheet("Tower", gridlines=False, tab_colour="FFC000")
-    tw.cell(1, 2, "THE STAIRWELL – Rule 30. Floor 0 is at the bottom. Fill floors 1–100 with your rule formula "
-                  "and watch the tower rise.").font = Font(bold=True, size=12)
     TOP, LEFT = 4, 3                                   # floor 100 at row TOP, floor 0 at row TOP+100
     floor_row = lambda f: TOP + STAIR_FLOORS - f
-    tw.column_dimensions["A"].width = 2
-    tw.column_dimensions["B"].width = 5
+    last_col = sheets.col(LEFT + W - 1)
+    tw.cell(1, 2, f"THE STAIRWELL – Rule 30. Floor 0 is given at the bottom (row {floor_row(0)}). Fill floors 1–100 "
+                  "with your rule formula and watch the tower rise.").font = Font(bold=True, size=12)
+    tw.cell(2, 2, f"Each cell holds 1 (lit) or 0 (dark) and colours itself. Floor numbers: column A. Column numbers "
+                  f"1–63: row {TOP - 1} ({sheets.col(LEFT)} to {last_col}). A floor sits on the row above the one it "
+                  f"is built from. Columns B and {sheets.col(LEFT + W)} are spare.") \
+        .font = Font(italic=True, size=9, color="595959")
+    # floor labels live in column A, NOT next to column 1: a formula that reads "the cell to the left" of column 1
+    # used to pick up the floor number as if it were a light
+    tw.column_dimensions["A"].width = 4.5
+    tw.column_dimensions["B"].width = 1.4
+    tw.column_dimensions[sheets.col(LEFT + W)].width = 1.4
     for j in range(W):
-        h = tw.cell(TOP - 1, LEFT + j, j + 1); h.font = Font(size=6, color="A6A6A6"); h.alignment = Alignment(horizontal="center")
+        h = tw.cell(TOP - 1, LEFT + j, j + 1); h.font = Font(size=6, color="7F7F7F"); h.alignment = Alignment(horizontal="center")
         tw.column_dimensions[sheets.col(LEFT + j)].width = 1.4
     for f in range(STAIR_FLOORS + 1):
         rr = floor_row(f)
         tw.row_dimensions[rr].height = sheets.square_row_height(1.4)
-        lab = tw.cell(rr, 2, f); lab.font = Font(size=6, color="A6A6A6")
+        lab = tw.cell(rr, 1, f); lab.font = Font(size=6, color="7F7F7F"); lab.alignment = Alignment(horizontal="right")
         if f == 0:
             for j, v in enumerate(d["stairs"][0]):
                 tw.cell(rr, LEFT + j, v)
     grid = f"{sheets.col(LEFT)}{TOP}:{sheets.col(LEFT + W - 1)}{TOP + STAIR_FLOORS}"
     lit_cf(tw, grid, LIT["stairs"])
     sheets.add_name(b.wb, "Stairwell", tw, f"${sheets.col(LEFT)}${TOP}:${sheets.col(LEFT + W - 1)}${TOP + STAIR_FLOORS}")
-    tw.freeze_panes = f"C{TOP}"
+    tw.freeze_panes = f"{sheets.col(LEFT)}{TOP}"
+    # open at the bottom of the tower, where floor 0 is and where the building starts
+    first_seen = floor_row(0) - 34
+    tw.sheet_view.pane.topLeftCell = f"{sheets.col(LEFT)}{first_seen}"
+    for sel in tw.sheet_view.selection:
+        if sel.pane == "bottomRight":
+            sel.activeCell = sel.sqref = f"{sheets.col(LEFT)}{floor_row(1)}"
 
     # --- Skyline: teaching sketches (static)
     sk = b.data_sheet("Skyline", gridlines=False, tab_colour="7030A0")
-    sk.cell(1, 2, "SKYLINE – four rules, 32 floors each, floor 0 at the bottom. For inspiration only: none of these is one of your zones.").font = Font(bold=True, size=12)
+    sk.cell(1, 2, "SKYLINE – sketches of four rules, 32 floors each, floor 0 at the bottom. Pictures only: nothing to fill in here.").font = Font(bold=True, size=12)
+    sk.cell(2, 2, "The Rule 90 sketch is floors 0–31 of the Lift zone (Level 5). The other three start from different "
+                  "floors than your zones, so use them for the look of each rule, not for readings.").font = Font(italic=True, size=9, color="595959")
     r = gen.rng(seed + 99)
     one = [0] * 65; one[32] = 1
     two = [0] * 65; two[20] = two[44] = 1          # NOT the Stairwell's start (red team: identical sketch leaked answers)
@@ -461,42 +569,54 @@ def build(seed: int = 30, outdir: str | Path = "out/irreducible_tower"):
 
     # --- Zones: starting floors for the other zones
     zn = b.data_sheet("Zones", tab_colour="5B9BD5")
-    sheets.set_widths(zn, {1: 2, 2: 46})
+    sheets.set_widths(zn, {1: 2, 2: 52})
     F = d["mystery_floor"]
-    rows_ = [(f"Worn plaque – floor {F}", d["mystery_rows"][0], LIT["plaque"]),
-             (f"Worn plaque – floor {F + 1}", d["mystery_rows"][1], LIT["plaque"]),
-             ("Traffic Decks (Rule 184) – floor 0", d["traffic0"], LIT["traffic"]),
-             ("Clockwork Crown (Rule 30, 15-cell ring) – floor 0", d["crown0"], LIT["crown"])]
-    zn.cell(2, 2, "Zone / floor").font = Font(bold=True)
+    zn.cell(1, 2, "ZONES – the given floors. One row = one floor; each cell is a light: 1 = lit, 0 = dark. "
+                  "Column 1 is on the left.").font = Font(bold=True, size=12)
+    # the worn plaque's later floor sits ABOVE the earlier one, as on the Tower ("the three lights below")
+    rows_ = [(3, "WornB", f"Level 3 · Worn plaque – floor {F + 1}", d["mystery_rows"][1], LIT["plaque"]),
+             (4, "WornA", f"Level 3 · Worn plaque – floor {F}", d["mystery_rows"][0], LIT["plaque"]),
+             (6, "Traffic0", "Level 4 · Traffic Decks (Rule 184) – floor 0", d["traffic0"], LIT["traffic"]),
+             (8, "Crown0", "Level 6 · Clockwork Crown (Rule 30) – floor 0", d["crown0"], LIT["crown"])]
+    zn.cell(2, 2, "Zone and floor  (column number →)").font = Font(bold=True)
     for j in range(W):
-        zn.cell(2, 3 + j, j + 1).font = Font(size=7, color="7F7F7F")
+        h = zn.cell(2, 3 + j, j + 1); h.font = Font(size=7, color="7F7F7F"); h.alignment = Alignment(horizontal="center")
         zn.column_dimensions[sheets.col(3 + j)].width = 3.0
-    for k, (label, row, colour) in enumerate(rows_):
-        rr = 3 + k * 2
+    for rr, nm, label, row, colour in rows_:
         zn.cell(rr, 2, label).font = Font(bold=True, size=9)
         for j, v in enumerate(row):
-            zn.cell(rr, 3 + j, v)
-        lit_cf(zn, f"C{rr}:{sheets.col(2 + len(row))}{rr}", colour, dark="E7E6E6")
-    for nm, rr, n in (("WornA", 3, W), ("WornB", 5, W), ("Traffic0", 7, W), ("Crown0", 9, CROWN_W)):
-        sheets.add_name(b.wb, nm, zn, f"$C${rr}:${sheets.col(2 + n)}${rr}")
-    zn.cell(11, 2, "Each zone's floor is one row, read left (column 1) to right; floor f+1 sits ABOVE floor f when "
-                   "you build. Lit cells show as coloured; the cell values are 1 (on) and 0 (off).").font = Font(italic=True, size=9, color="7F7F7F")
+            c = zn.cell(rr, 3 + j, v); c.font = Font(size=8); c.alignment = Alignment(horizontal="center")
+        lit_cf(zn, f"C{rr}:{sheets.col(2 + len(row))}{rr}", colour, dark="E7E6E6", show_values=True)
+        sheets.add_name(b.wb, nm, zn, f"$C${rr}:${sheets.col(2 + len(row))}${rr}")
+    note = Font(italic=True, size=9, color="595959")
+    zn.cell(10, 2, "Floor f+1 always sits on the row ABOVE floor f, here and on the Tower sheet. Copy a floor to a "
+                   "sheet of your own to build on it.").font = note
+    zn.cell(11, 2, f"Named ranges: WornA (floor {F}), WornB (floor {F + 1}), Traffic0, Crown0. The Crown has only "
+                   "15 columns; the other zones have 63.").font = note
     # rule-bit reference table (expert: saves everyone re-deriving the pattern order)
-    zn.cell(13, 2, "Pattern n = 4L+2C+R").font = Font(bold=True, size=9)
-    for n in range(8):
-        zn.cell(13, 3 + n, n).font = Font(size=8, bold=True)
-        zn.cell(14, 3 + n, "".join("■" if (n >> b) & 1 else "□" for b in (2, 1, 0))).font = Font(size=8)
-        zn.cell(15, 3 + n, (30 >> n) & 1).font = Font(size=8)
-    zn.cell(14, 2, "L C R below").font = Font(size=9)
-    zn.cell(15, 2, "Rule 30's output (bit n)").font = Font(size=9)
-    for j in range(8):
-        zn.column_dimensions[sheets.col(3 + j)].width = 4.0
+    zn.cell(13, 2, "THE RULE CODE, worked for Rule 30").font = Font(bold=True, size=10)
+    table = [("Lights below, written L C R", lambda n: format(n, "03b"), False),
+             ("Pattern number n = 4·L + 2·C + R", lambda n: n, True),
+             ("2^n", lambda n: 2 ** n, False),
+             ("Rule 30: new light (1 = ON) = BITAND(30, 2^n) > 0", lambda n: (30 >> n) & 1, True)]
+    for k, (label, value, bold) in enumerate(table):
+        zn.cell(14 + k, 2, label).font = Font(size=9, bold=bold)
+        for n in range(8):
+            c = zn.cell(14 + k, 3 + n, value(n)); c.font = Font(size=8, bold=bold); c.alignment = Alignment(horizontal="center")
+    on = [n for n in range(8) if (30 >> n) & 1]
+    zn.cell(18, 2, f"A rule number is the sum of 2^n over the patterns that turn ON: "
+                   f"{' + '.join(str(2 ** n) for n in on)} = {sum(2 ** n for n in on)}.").font = note
+    zn.freeze_panes = "C3"
 
     # --- Probes
     pb = b.data_sheet("Probes", tab_colour="FF66CC")
-    sheets.set_widths(pb, {1: 2, 2: 7, 3: 18, 4: 18})
-    sheets.write_table(pb, 2, 2, ["ID", "Floor", "Offset"], d["probes"], name="Probes",
+    sheets.set_widths(pb, {1: 2, 2: 8, 3: 26, 4: 26})
+    pb.cell(1, 2, "PROBES – the Lift's 200 sensors (Level 5). Each row names one cell of the Lift zone.").font = Font(bold=True, size=12)
+    pb.cell(2, 2, "Floor = which floor (floor 0 holds the single first light). Offset = columns to the right of that "
+                  "first light; negative = to the left.").font = Font(italic=True, size=9, color="595959")
+    sheets.write_table(pb, 4, 2, ["ID", "Floor", "Offset"], d["probes"], name="Probes",
                        number_formats={"Floor": "#,##0", "Offset": "#,##0"})
+    pb.freeze_panes = "A5"
 
     # ---------------- worked solution ----------------
     @b.solution
@@ -507,8 +627,9 @@ def build(seed: int = 30, outdir: str | Path = "out/irreducible_tower"):
             for j in range(W):
                 L = sheets.col(LEFT + (j - 1) % W); C = sheets.col(LEFT + j); R = sheets.col(LEFT + (j + 1) % W)
                 tw.cell(rr, LEFT + j, f"=IF(BITAND(30,2^(4*{L}{below}+2*{C}{below}+{R}{below}))>0,1,0)")
-        tw.cell(2, 2, "Solution: every floor holds the rule formula =IF(BITAND(30, 2^(4L+2C+R))>0,1,0) with wrap-around.") \
-            .font = Font(bold=True, color="C00000")
+        tw.cell(2, 2, "Solution: every floor holds the rule formula =IF(BITAND(30, 2^(4L+2C+R))>0,1,0) with wrap-around "
+                      f"(column {sheets.col(LEFT)} reads column {last_col} as its L, and column {last_col} reads column "
+                      f"{sheets.col(LEFT)} as its R).").font = Font(bold=True, color="C00000")
 
         tr = b.solution_sheet("Traffic solved", "Floors 0–80 of the Traffic Decks: the jams dissolve and then the "
                               "whole pattern drifts one cell per floor (free flow). That's the reducibility pocket "
@@ -560,5 +681,5 @@ if __name__ == "__main__":
     print(validate.full_check(builder, paths, make_case=make_case, formulas=True))
     out = Path(paths["player"]).parent
     render.render_sheet(paths["player"], out / "skyline.png", sheet="Skyline", scale=1.6)
-    render.render_sheet(paths["player"], out / "zones.png", sheet="Zones", cell_range="A1:BM11", scale=1.4)
+    render.render_sheet(paths["player"], out / "zones.png", sheet="Zones", cell_range="A1:BM18", scale=1.4)
     print({k: v["answer"] for k, v in builder.case.answer_key().items()})

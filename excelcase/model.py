@@ -23,6 +23,11 @@ from typing import Any, Callable, Literal
 
 AnswerType = Literal["number", "text"]
 
+# Version of the generated workbooks ("the sheets"). Shown on the Case and Briefing sheets, stored in the
+# workbook properties and in the key, so anyone can tell which edition a file is. Bump it when the player
+# files change in a way people should notice. v4 = the 2026-12 audit (Briefing sheet, clearer rules, fixed keys).
+SHEET_VERSION = "v4"
+
 DESIGN_SECTIONS = ("Concept", "Intended approach", "Why it's designed this way", "Fair difficulty")
 OPTIONAL_DESIGN_SECTIONS = ("Traps & alternative routes", "Difficulty curve", "Research background")
 
@@ -153,6 +158,7 @@ class Case:
     time_limit_minutes: int = 30
     total_points: int = 1000
     author: str = ""
+    version: str = SHEET_VERSION              # edition of the generated sheets (see SHEET_VERSION)
     seed: int | None = None
     ctx: CaseContext = field(default_factory=CaseContext)
     # Designer's rationale, rendered as the "Design Notes" sheet of the solution file.

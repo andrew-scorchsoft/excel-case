@@ -6,6 +6,7 @@ Championship. It generates the player workbook, an answer key and a solution
 file. It also validates the case, grades submissions and screenshots sheets.
 
 See [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md) for the market research and the design rules the code follows.
+See [`CHANGELOG.md`](CHANGELOG.md) for a spoiler-free list of what changed in each sheet version.
 
 Each case is meant to be **easy to understand and hard to do**: a fun premise, a plain-language mission, story beats and breadcrumbs that pull players forward, and difficulty that comes from execution, not hidden rules. See the "Story, fun and hard but fair" section of the principles doc.
 
@@ -47,11 +48,19 @@ def working(b):
 paths = b.save("out/my_case.xlsx")   # player .xlsx + .key.json + .solution.xlsx
 ```
 
+## Sheet version
+
+Generated workbooks carry an edition stamp, currently **v4** (`excelcase.SHEET_VERSION`; override per case with
+`Case(version=...)`). It is printed on the Case sheet's meta line and on the Briefing sheet, written to the
+workbook properties (File > Info in Excel) and stored as `meta.version` in the key. v4 is the December 2026
+audit: Briefing sheet, answer boxes that accept formulas, checks for clock questions, clearer rules and
+corrected keys in all six cases. Bump the constant when the player files change in a way people should notice.
+
 ## The three outputs
 
 | File | Who gets it | Contents |
 |---|---|---|
-| `my_case.xlsx` | players | story, rules, levels, empty yellow answer cells, data sheets |
+| `my_case.xlsx` | players | the Case sheet (start-here box, rules, levels, empty yellow answer cells), a Briefing sheet (glossary, story, cast, scoring), data sheets |
 | `my_case.solution.xlsx` | shareable after the event | red SOLUTION banner; answers filled in green; a "how it's solved" note next to each answer; a **Design Notes** sheet (concept, intended approach, why it's designed this way, traps, difficulty, research, plus the purpose of every worked sheet); an **Answer Key** sheet (answer, tolerance, points, explanation, reference formula shown as text); worked-solution sheets from `@b.solution` steps |
 | `my_case.key.json` | the grader only | machine-readable answers and tolerances |
 
@@ -120,17 +129,26 @@ Generators retry seeds until the data tests the rules.
   sentence `Case.objective` for the goal line.
 - **Just-in-time rules:** `Case.rules` holds only what every level needs; each `Level(rules=[...])` lists the rules
   that level introduces, shown as "New in this level" under its TASK line. Story, cast, glossary and scoring sit
-  in a collapsed "More about this case" section, so a player reaches Level 1 after about 100 words. The validator
-  warns when rules are front-loaded or a TASK line runs long.
+  on a separate **Briefing** sheet one click away, so a player reaches Level 1 after about 100 words. (They used to
+  sit in a collapsed row group, but Excel cannot expand a group on a protected sheet, so practice players could
+  never open it.) The validator warns when rules are front-loaded or a TASK line runs long.
+- **Jargon lint:** `Case.glossary` is printed in plain English on the Briefing sheet. The validator warns when a
+  case has no glossary, or when player text uses a word from `validate.JARGON` (Manhattan distance, checksum,
+  centroid, qubit, slipstream, ...) that the glossary does not list.
 - **Answer checks and live score (practice builds):** a ✔ / ✘ under every answer and a "Confirmed score" line.
   The sheet stores only a salted fingerprint (`model.answer_digest`), so the answer is never written anywhere,
-  and the check formulas are hidden behind sheet protection. This stops anyone *looking* for answers, not anyone
+  and the check formulas are hidden behind sheet protection (only the yellow boxes can be edited; players may
+  still resize rows and columns). Clock questions are checked against the player's own chosen value. This stops anyone *looking* for answers, not anyone
   *scripting* guesses: a determined player can try candidates one at a time. That is why event builds leave the
   checks out (`CaseBuilder(..., verify=False)` is the default there) and use the external grader.
 - **Clock questions:** `Question(dynamic=dict(param, prompt, default, table))` adds a player-chosen input (e.g.
   departure minute D). The key stores the answer for every D, and `validate.grade(..., submitted_minute=m)`
   also rejects a D earlier than the minute the file was handed in (Shipwreck Cove's live tide).
-- **Par times** in every level banner, a live **progress meter**, a clickable **sheet list** with ↩
+- **Answer boxes that take what people type:** number answers get a number format and a typed-value guard; text
+  answers stay `General` so a formula that returns the answer still calculates (in a Text-formatted cell Excel
+  shows a typed formula as literal text). All-digit codes such as `01101110` get a `00000000` format, so the
+  leading zeros stay on screen and the check still passes when Excel has stored the code as a number.
+- **Par times** in every level banner, a live **progress meter** on the frozen top row, a clickable **sheet list** with ↩
   back-links, plus a **cast** and **glossary** (`Case.cast`, `Case.glossary`).
 - **Season codex:** `Case.codex` turns one answer per case into a letter (decimals enter as answer × 10^dp).
   The validator rejects a codex on a small answer space, where knowing the letter would narrow the answer. In season order (Shipwreck Cove,

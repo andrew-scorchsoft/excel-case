@@ -190,7 +190,7 @@ def test_solution_file_is_complete_and_separate(tmp_path):
     sol = load_workbook(paths["solution"])
     assert "Answer Key" in sol.sheetnames and sol["Case"]["B1"].value.startswith("SOLUTION")
     player = load_workbook(paths["player"])
-    assert "Answer Key" not in player.sheetnames and player["Case"]["B1"].value is None
+    assert "Answer Key" not in player.sheetnames and not str(player["Case"]["B1"].value).startswith("SOLUTION")
 
 
 def test_solution_steps_only_in_solution(tmp_path):
@@ -579,3 +579,117 @@ def test_clock_question_grades_departure_and_lateness(tmp_path):
     assert validate.grade(tmp_path / "sub.xlsx", paths["key"]).per_question["Q2"]["correct"]
     assert validate.grade(tmp_path / "sub.xlsx", paths["key"], submitted_minute=7).per_question["Q2"]["correct"]
     assert not validate.grade(tmp_path / "sub.xlsx", paths["key"], submitted_minute=8).per_question["Q2"]["correct"]
+
+
+# ---- UX audit: briefing sheet, answer-box formats, checks that survive how people really type ------------
+def test_briefing_sheet_replaces_collapsed_rows(tmp_path):
+    """Excel cannot expand a row group on a protected sheet, so the story and glossary must not hide in one."""
+    from openpyxl import load_workbook
+    case = tiny_case(); case.glossary = {"Roll": "one throw of one die."}
+    case.cast = [("🎲", "The dice", "they decide everything")]
+    b = CaseBuilder(case); b.data_sheet("Data")
+    wb = load_workbook(b.save(tmp_path / "t.xlsx")["player"])
+    ws = wb["Case"]
+    assert ws.protection.sheet and not any(d.hidden for d in ws.row_dimensions.values())
+    assert wb.sheetnames[:2] == ["Case", "Briefing"]
+    text = " ".join(str(c.value) for row in wb["Briefing"].iter_rows() for c in row if c.value)
+    assert "one throw of one die" in text and "Dice night." in text and "they decide everything" in text
+    assert "Maximum score" in text and "100 pts" in text
+    links = {c.value: c.hyperlink.location for row in ws.iter_rows() for c in row if c.hyperlink}
+    assert links["▸ Briefing"] == "'Briefing'!A1" and wb["Briefing"]["A1"].hyperlink.location == "'Case'!A1"
+    case_text = " ".join(str(c.value) for row in ws.iter_rows() for c in row if c.value)
+    assert "NEW WORDS" in case_text and "asks one question" in case_text
+    assert str(ws["B1"].value).startswith("=IF(") and ws.freeze_panes == "A2"        # live progress stays in view
+
+
+def test_briefing_name_avoids_designer_sheets(tmp_path):
+    b = CaseBuilder(tiny_case()); b.data_sheet("Briefing")
+    b.build()
+    assert b.briefing_name != "Briefing" and b.briefing_name in b.wb.sheetnames
+
+
+def test_text_answer_boxes_keep_formulas_working():
+    from excelcase.sheets import text_answer_format as fmt
+    # ordinary words and codes: General, so a formula that returns the answer still calculates
+    assert {fmt(a) for a in ("PEARL", "X10", "E5", "A01234", "TKIMRBPZ", "V")} == {"General"}
+    assert fmt("01101110") == "00000000" and fmt("007") == "000"      # leading zeros stay visible
+    assert {fmt(a) for a in ("1E5", "TRUE", "MAR1", "3/4", "1234567890123456", "-5", "12%")} == {"@"}
+
+
+@pytest.mark.slow
+def test_checks_accept_what_players_really_type(tmp_path):
+    """Recalculate the player file: a digit code typed as a number (leading zeros gone), a word produced by a
+    formula, and a clock question answered for the player's own D must all show the tick."""
+    from openpyxl import load_workbook
+    from excelcase.recalc import recalculate
+    c = Case("Typing", seed=1, mission=["m"], story="s", hook="h")
+    lv = c.level(1, "L", "d", story_beat="b", breadcrumb="x")
+    lv.q("Q1", "code", lambda ctx: "00101101", answer_type="text")
+    lv.q("Q2", "word", lambda ctx: "PEARL", answer_type="text")
+    lv.q("Q3", "arrive", lambda ctx: 1010, dynamic=dict(param="D", prompt="your D", default=10,
+                                                       table={D: 1000 + 7 * D for D in range(20)}))
+    for n in (2, 3):
+        c.level(n, f"L{n}", "d", story_beat="b", breadcrumb="x").q(f"Q{n}1", "p", lambda ctx: 4321)
+    b = CaseBuilder(c)
+    paths = b.save(tmp_path / "typing.xlsx")
+    assert validate.validate_workbook(paths["player"], paths["key"]).ok
+    assert set(b.verify_cells) == {q.id for q in c.questions}                    # the clock question is checked too
+
+    def marks(values):
+        wb = load_workbook(paths["player"]); ws = wb["Case"]
+        for ref, v in values.items():
+            ws[ref].value = v
+        wb.save(tmp_path / "sub.xlsx")
+        out = load_workbook(recalculate(tmp_path / "sub.xlsx", tmp_path / "sub.recalc.xlsx"), data_only=True)["Case"]
+        return {qid: out[ref].value for qid, ref in b.verify_cells.items()}, out["B1"].value
+
+    a, pcell = b.answer_cells, b.param_cells["Q3"]
+    assert load_workbook(paths["player"])["Case"][a["Q1"]].number_format == "00000000"
+    good, top = marks({a["Q1"]: 101101, a["Q2"]: '=UPPER("pearl")', pcell: 7, a["Q3"]: 1049,
+                       a["Q21"]: 4321, a["Q31"]: "=4000+321"})
+    assert set(good.values()) == {"✔ correct"}, good
+    assert "5 of 5 correct" in top and top.startswith("★")
+    bad, top = marks({a["Q1"]: 101100, a["Q2"]: "PEARLS", pcell: 8, a["Q3"]: 1049, a["Q21"]: 4322})
+    assert set(v for q, v in bad.items() if q != "Q31") == {"✘ not yet"} and bad["Q31"] in ("", None), bad
+    assert "0 of 5 correct" in top
+
+
+def test_jargon_must_be_in_the_glossary():
+    case = tiny_case()
+    case.levels[0].rules = ["Distance is the Manhattan distance; report a checksum."]
+    codes = {i.code: i.message for i in validate.validate_case(case).issues}
+    assert "no-glossary" in codes and "Manhattan distance" in codes["jargon-not-in-glossary"]
+    case.glossary = {"Manhattan distance": "rows apart + columns apart.", "Checksum": "one number that sums up many."}
+    codes = {i.code for i in validate.validate_case(case).issues}
+    assert not codes & {"no-glossary", "jargon-not-in-glossary"}
+
+
+def test_write_paragraph_does_not_resize_unset_columns():
+    from openpyxl import Workbook
+    from excelcase.sheets import write_paragraph
+    ws = Workbook().active
+    write_paragraph(ws, 1, 2, "word " * 60, 4)
+    assert not any(c in ws.column_dimensions for c in "BCDE")
+
+
+def test_kart_slipstream_uses_start_of_tick_and_roster_is_per_case():
+    import grid_prix as gp
+    # a racer who finishes during a tick still gives a tow in that tick (speeds come from the start of the tick);
+    # seed 2 is one where the old loop-order behaviour changed the Part B answer (588 instead of 585)
+    assert sum(gp.generate(2)["table"].values()) == 585
+    case = gp.make_case(5)
+    before = case.answer_key()
+    gp.make_case(2)                        # building another season must not disturb an existing case's answers
+    assert case.answer_key() == before
+
+
+def test_sheets_carry_the_version_stamp(tmp_path):
+    import json
+    from openpyxl import load_workbook
+    from excelcase import SHEET_VERSION
+    assert SHEET_VERSION == "v4"
+    b, paths = build_tiny(tmp_path)
+    wb = load_workbook(paths["player"])
+    assert any("Sheet version: v4" in str(c.value) for row in wb["Case"].iter_rows(max_row=6) for c in row)
+    assert "v4" in wb["Briefing"]["B2"].value and wb.properties.version == "v4" and "(v4)" in wb.properties.title
+    assert json.loads(paths["key"].read_text())["meta"]["version"] == "v4"

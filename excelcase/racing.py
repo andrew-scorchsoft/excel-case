@@ -42,11 +42,11 @@ class Racer:
         return cls(initial, name, icon, *stats_from_build(*build), ability, tuple(build))
 
     def describe(self) -> str:
-        return {"BigWheels": "Big Wheels: sand only slows them to 3 (not 2).",
-                "Skater": "Skater: speeds up normally on ice.",
-                "Slipstreamer": "Slipstreamer: slipstream gives +2 (not +1).",
-                "Rocket": "Rocket: boost pads give top speed + 3 (not + 2).",
-                "Hopper": "Hopper: may use the lava ramp (see the ramp rule).",
+        return {"BigWheels": "Big Wheels: on sand their speed limit is 3 (not 2).",
+                "Skater": "Skater: ice is plain road for them (they speed up as usual; corner limits apply).",
+                "Slipstreamer": "Slipstreamer: slipstream gives +2 top speed (not +1).",
+                "Rocket": "Rocket: on a boost pad the new speed is top speed + 3 (not + 2).",
+                "Hopper": "Hopper: the only one who can jump the lava (lava ramp rule, Level 2).",
                 "": "No special ability."}[self.ability]
 
 
@@ -183,16 +183,21 @@ def race(track: Track, racers: Sequence[Racer], grid: Sequence[str], laps: int =
     finish, history = {}, []
     for t in range(1, max_ticks + 1):
         start_d = dict(d)
+        # Who is still racing is also read at the START of the tick: a racer who crosses the line during this
+        # tick still gives slipstream this tick, whatever their grid slot. (Reading `finish` live made the result
+        # depend on the order the loop happens to visit racers in, which the case rules never mention.)
+        gone_at_start = set(finish)
         for ini in grid:
             if ini in finish:
                 continue
             r, rt, n = by[ini], routes[ini], L[ini]
             src = start_d if synchronous else d
+            gone = gone_at_start if synchronous else finish
             here = rt[d[ini] % n]
             bonus = 0
             if slipstream:
                 ahead = {rt[(d[ini] + 1) % n]["id"], rt[(d[ini] + 2) % n]["id"]}
-                occupied = {routes[o][src[o] % L[o]]["id"] for o in grid if o != ini and o not in finish}
+                occupied = {routes[o][src[o] % L[o]]["id"] for o in grid if o != ini and o not in gone}
                 if ahead & occupied:
                     bonus = 2 if r.ability == "Slipstreamer" else 1
             surf = here["surface"]
