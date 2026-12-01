@@ -488,9 +488,9 @@ def build(seed: int = 11, outdir: str | Path = "out/vector_vault"):
                               "answer, its similarity, the true nearest artifact and whether they differ. It shows "
                               "why exact search gives different answers from the engine's index search (Levels 4–6).")
         sheets.set_widths(tr, {1: 2, 2: 9, 3: 11, 4: 11, 5: 11, 6: 11, 7: 11, 8: 9})
-        Q, C, D = np.array(d["queries"]), np.array(d["centroids"]), np.array(d["docs"])
-        best_c = (Q @ C.T).argmax(1)
-        ivf, exact = case.ctx.extra["ivf"], exact_search(d)
+        Q, D = np.array(d["queries"]), np.array(d["docs"])
+        best_c = d["near"]
+        ivf, exact = ivf_search(d), exact_search(d)
         sizes = np.bincount(np.array(d["assign"]), minlength=K)
         rows = [(d["query_ids"][i], d["cent_ids"][best_c[i]], int(sizes[best_c[i]]), d["doc_ids"][ivf[i]],
                  round(float(D[ivf[i]] @ Q[i]), 6), d["doc_ids"][exact[i]], "YES" if ivf[i] != exact[i] else "")
