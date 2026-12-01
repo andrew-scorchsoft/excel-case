@@ -47,6 +47,9 @@ def _tide_matters(d) -> bool:
         return False
     if not any(abs(i - ei) + abs(j - ej) == 8 for i, j in d["gems"]):         # tests '≤ 8' vs '< 8'
         return False
+    near = [(i + 1) * 100 + j + 1 for i, j in d["gems"] if abs(i - ei) + abs(j - ej) <= 8]
+    if len(near) < 2 or sum(near) < 650:  # L4Q1 must be a real sum, with enough answer space to carry the codex
+        return False                      # (one nearby gem made validate fail with codex-small-space)
     best = tide_bfs(d)[0]
     if best.get(d["castle"], 0) < 15:    # the castle should be a real journey (and reachable), not next door
         return False
@@ -513,6 +516,7 @@ def make_case(seed: int = 7) -> Case:
               "columns tie, give the leftmost.",
         lambda c: sheets.col(1 + max(range(COLS), key=lambda j: (sum(c['grid'][i][j] == 'F' for i in range(ROWS)), -j))),
         answer_type="text", explanation="Count F in each column (BYCOL + COUNTIF) and take the first maximum.",
+        answer_format="column letter(s), e.g. C or AB",     # the automatic hint would give away the letter count
         example=f"column A holds {_n(sum(d['grid'][i][0] == 'F' for i in range(ROWS)), 'F cell')} "
                 f"and column B holds {sum(d['grid'][i][1] == 'F' for i in range(ROWS))}.",
         solution_formula='INDEX(CHAR(64+SEQUENCE(1,26)),XMATCH(MAX(BYCOL(Map,LAMBDA(c,COUNTIF(c,"F")))),BYCOL(Map,LAMBDA(c,COUNTIF(c,"F")))))   // A..Z only; extend for AA..AD')
