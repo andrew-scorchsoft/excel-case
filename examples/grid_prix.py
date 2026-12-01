@@ -431,8 +431,8 @@ def make_case(seed: int = 5) -> Case:
     bb, bspread, bcode = best_build(table)
     his = "no special ability" if not zb.ability else f"the {zb.describe().split(':')[0]} ability"
     l6 = case.level(6, "Part B: the Commissioner's Cup",
-                    f"Re-tune {zb.name}'s kart: re-run the season for each of the 36 legal builds and measure how "
-                    "close each one is.", points=250,
+                    f"Re-tune {zb.name}'s kart: re-run the season for all 36 legal builds and see how close each "
+                    "one is.", points=250,
                     rules=[f"Only {zb.name}'s Engine, Tyres and Body change. A legal build: the three add up to 10 and "
                            "each is 1–8; all 36 are listed on the Commissioner sheet. Everything else is as in Part A: "
                            f"the tracks, the starting grids, the other seven karts, and {zb.name} still has {his}.",
@@ -861,7 +861,7 @@ def build(seed: int = 5, outdir: str | Path = "out/grid_prix"):
         for k, bb in enumerate(LEGAL):                         # the solved desk: spreads filled in
             cm.cell(CT + 1 + k, 5, d["table"][bb])
         best = best_build(d["table"])[0]
-        cm.cell(3, 2, f"Solution: best build {'-'.join(map(str, best))} (spread {d['table'][best]}); the landscape is "
+        cm.cell(3, 2, f"Solution: best build {'-'.join(map(str, best))} (spread {d['table'][best]}); the balance map is "
                       "now complete.").font = Font(bold=True, color="C00000")
         st = b.solution_sheet("Standings", "Points per race and the championship table with tie-breaks applied.")
         sheets.set_widths(st, {2: 14})
