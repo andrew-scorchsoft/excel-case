@@ -100,8 +100,8 @@ MISTAKES = {   # per track: the mistakes that matter there (the wrong-answer map
 }
 
 
-def run_all(grids, **kw):
-    return [race(t, RACERS, g, LAPS, **kw) for t, g in zip(TRACKS, grids)]
+def run_all(grids, racers=None, **kw):
+    return [race(t, racers or RACERS, g, LAPS, **kw) for t, g in zip(TRACKS, grids)]
 
 
 def generate(seed: int) -> dict:
@@ -139,17 +139,22 @@ def generate(seed: int) -> dict:
                 continue
             if sum(commissioner_table(grids, recompute_routes=False).values()) == sum(table.values()):
                 continue
-            return dict(grids=grids, results=res, champ=champ, table=table,
+            # `racers` is this season's roster. Everything in make_case()/build() reads it from here, never from
+            # the RACERS/BY globals: those are overwritten by the next generate() call (the validator's determinism
+            # check builds other seeds), and solvers are evaluated lazily, long after that has happened.
+            return dict(grids=grids, results=res, champ=champ, table=table, racers=list(RACERS),
                         builds={x.initial: x.build for x in RACERS})
     raise RuntimeError("no interesting season for this seed")
 
 
-def season_with(build, grids, recompute_routes=True):
+def season_with(build, grids, recompute_routes=True, racers=None):
     """Championship if the commissioned racer had this build (everyone else unchanged)."""
-    racers = [Racer.from_build(x.initial, x.name, x.icon, build, x.ability) if x.initial == COMMISSIONED else x
-              for x in RACERS]
-    route_as = None if recompute_routes else {COMMISSIONED: BY[COMMISSIONED]}
-    res = [race(t, racers, g, LAPS, route_as=route_as) for t, g in zip(TRACKS, grids)]
+    base = list(racers or RACERS)
+    old = next(x for x in base if x.initial == COMMISSIONED)
+    field = [Racer.from_build(x.initial, x.name, x.icon, build, x.ability) if x.initial == COMMISSIONED else x
+             for x in base]
+    route_as = None if recompute_routes else {COMMISSIONED: old}
+    res = [race(t, field, g, LAPS, route_as=route_as) for t, g in zip(TRACKS, grids)]
     return championship(res)
 
 
@@ -174,8 +179,19 @@ def best_build(table):
     return b, table[b], 1000 * table[b] + code(b)
 
 
-def time_trial(track):
-    return {x.initial: race(track, [x], [x.initial], LAPS).finish_tick[x.initial] for x in RACERS}
+def time_trial(track, racers=None):
+    return {x.initial: race(track, [x], [x.initial], LAPS).finish_tick[x.initial] for x in (racers or RACERS)}
+
+
+def jump_ticks(res, ini):
+    """Ticks on which this racer's d moved by something other than their speed, i.e. lava jumps: [(tick, d before, d after)]."""
+    out, prev = [], None
+    for t, snap in enumerate(res.history, start=1):
+        dist, speed = snap[ini]
+        if prev is not None and dist - prev != speed and dist != prev:
+            out.append((t, prev, dist))
+        prev = dist
+    return out
 
 
 def lead_log(res):
