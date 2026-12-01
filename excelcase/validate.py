@@ -25,6 +25,39 @@ from openpyxl import load_workbook
 from .complexity import EXCEL_LIMITS
 from .model import Case
 
+# Words a strong Excel user may never have met. If player-facing text uses one, the case glossary must list it
+# (the glossary is printed in plain English on the Briefing sheet). Excel function names are not jargon here.
+JARGON = {
+    "Manhattan distance": r"manhattan", "checksum": r"checksums?", "centroid": r"centroids?", "cosine": r"cosine",
+    "dot product": r"dot products?", "embedding": r"embeddings?", "n-gram": r"(?:n-|tri|bi)grams?",
+    "amplitude": r"amplitudes?", "qubit": r"qubits?", "oracle": r"oracle", "ket": r"kets?",
+    "diffuser": r"diffusers?", "superposition": r"superpositions?", "XOR": r"xor", "modulo": r"modulo",
+    "Wolfram code": r"wolfram", "automaton": r"automat(?:on|a)", "yaw": r"yaw", "orthographic": r"orthographic",
+    "voxel": r"voxels?", "clipping": r"clipp(?:ing|ed)", "slipstream": r"slipstream(?:s|ing)?",
+    "BFS": r"bfs|breadth-first", "Dijkstra": r"dijkstra", "heuristic": r"heuristics?", "median": r"median",
+    "permutation": r"permutations?", "nearest neighbour": r"nearest neighbou?rs?",
+    "normalise": r"normali[sz]ed?", "irreducible": r"irreducib\w+",
+}
+
+
+def player_text(case: Case) -> list[str]:
+    """Everything a player reads on the Case sheet (not the optional story/epilogue)."""
+    out = [case.hook, case.objective, *case.mission, *case.rules]
+    for lv in case.levels:
+        out += [lv.description, *lv.rules, lv.story_beat, lv.breadcrumb]
+        for q in lv.questions:
+            out += [q.prompt, q.example or "", (q.dynamic or {}).get("prompt", "")]
+    return [t for t in out if t]
+
+
+def undefined_jargon(case: Case) -> list[str]:
+    import re
+    text = " ".join(player_text(case))
+    keys = " ".join(case.glossary)
+    return [name for name, pat in JARGON.items()
+            if re.search(rf"\b(?:{pat})\b", text, re.IGNORECASE) and not re.search(rf"\b(?:{pat})\b", keys, re.IGNORECASE)]
+
+
 ERROR_VALUES = {"#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "#SPILL!", "#CALC!",
                 "Err:502", "Err:504", "Err:508", "Err:522"}
 MAX_TEXT_ANSWER = 40
@@ -154,6 +187,13 @@ def validate_case(case: Case, event: bool = False) -> Report:
             rep.add("warning", "no-story-beat", f"level {lv.number} has no story beat")
         if not lv.bonus and lv is not last_ladder and not lv.breadcrumb:
             rep.add("warning", "no-breadcrumb", f"level {lv.number} has no breadcrumb leading to the next")
+    # jargon: every special word needs a plain-English entry (shown on the Briefing sheet)
+    if not case.glossary:
+        rep.add("warning", "no-glossary", "case has no glossary: list every special word in Case.glossary")
+    missing = undefined_jargon(case)
+    if missing:
+        rep.add("warning", "jargon-not-in-glossary", "player text uses " + ", ".join(missing) +
+                " but the glossary has no entry for " + ("it" if len(missing) == 1 else "them"))
     # reading load: get players to Level 1 fast; teach each rule when it is first needed
     upfront = sum(len(x) for x in case.rules) + sum(len(x) for x in case.mission)
     if upfront > 1100:
@@ -312,9 +352,11 @@ def validate_workbook(player_path: str | Path, key_path: str | Path | None = Non
                 rep.add("error", "answer-leak", f"{nm} ({sheet}!{coord}) is pre-filled with {v!r}")
             cell = wb[sheet][coord.replace("$", "")]
             want_text = spec.get("answer_type") == "text"
-            if want_text and cell.number_format != "@":
-                rep.add("error", "input-format", f"{nm} is a text answer but its box is formatted {cell.number_format!r} "
-                        "(Excel would eat leading zeros, e.g. 01101110)")
+            from .sheets import text_answer_format
+            if want_text and cell.number_format != text_answer_format(spec["answer"]):
+                rep.add("error", "input-format", f"{nm} is a text answer but its box is formatted {cell.number_format!r}, "
+                        f"expected {text_answer_format(spec['answer'])!r} (Excel would eat leading zeros such as "
+                        "01101110, or show a typed formula as text)")
             if not want_text and cell.number_format in ("General", "@"):
                 rep.add("error", "input-format", f"{nm} is a number but its box is formatted {cell.number_format!r} "
                         "(long answers would show as 2.35E+14; decimals would not show their places)")
@@ -322,7 +364,10 @@ def validate_workbook(player_path: str | Path, key_path: str | Path | None = Non
                 rep.add("warning", "input-validation", f"{nm} has no data validation / input prompt")
     # clarity: every "<Name> sheet" the player is told about must exist in *their* file
     import re as _re
-    case_text = " ".join(str(c.value) for row in wb.worksheets[0].iter_rows() for c in row if isinstance(c.value, str))
+    briefing = [ws for ws in wb.worksheets[1:2] if isinstance(ws["B2"].value, str)
+                and ws["B2"].value.startswith("Optional reading")]        # the builder's story/glossary sheet
+    case_text = " ".join(str(c.value) for ws in [wb.worksheets[0], *briefing]
+                         for row in ws.iter_rows() for c in row if isinstance(c.value, str))
     names_lower = {n.lower() for n in wb.sheetnames}
     for m in set(_re.findall(r"\b([A-Z][A-Za-z]+) sheet", case_text)):
         multi = any(n.endswith(" " + m.lower()) and n in case_text.lower() for n in names_lower)  # e.g. "Live Tide"
@@ -333,13 +378,14 @@ def validate_workbook(player_path: str | Path, key_path: str | Path | None = Non
                    if s["answer_type"] == "text" and len(str(s["answer"])) >= 5}
     if distinctive:
         wb_v = load_workbook(player_path, data_only=True)
-        case_ws = wb_v.worksheets[0]
-        for row in case_ws.iter_rows(values_only=True):
-            for v in row:
-                if isinstance(v, str):
-                    for qid, ans in distinctive.items():
-                        if ans.casefold() in v.casefold():
-                            rep.add("warning", "possible-leak", f"answer of {qid} ({ans!r}) appears on the case sheet")
+        for case_ws in [wb_v.worksheets[0], *[wb_v[ws.title] for ws in briefing]]:
+            for row in case_ws.iter_rows(values_only=True):
+                for v in row:
+                    if isinstance(v, str):
+                        for qid, ans in distinctive.items():
+                            if ans.casefold() in v.casefold():
+                                rep.add("warning", "possible-leak",
+                                        f"answer of {qid} ({ans!r}) appears on the {case_ws.title} sheet")
     return rep
 
 
@@ -393,6 +439,8 @@ def scan_formula_errors(path: str | Path, recalc: bool = True) -> Report:
 # ---- 3. determinism -------------------------------------------------------------------
 def check_determinism(make_case: Callable[[int], Case], seed: int = 1, other_seed: int | None = 2) -> Report:
     rep = Report()
+    if other_seed == seed:                  # comparing a seed with itself would always look "seed-insensitive"
+        other_seed = seed + 1
     a, b = make_case(seed).answer_key(), make_case(seed).answer_key()
     if a != b:
         diff = [k for k in a if a[k] != b.get(k)]
@@ -443,9 +491,11 @@ class GradeResult:
     score: int
     max_score: int
     per_question: dict[str, dict]
+    bonus_score: int = 0                     # part of ``score`` that came from bonus questions (extra to max_score)
 
     def __str__(self) -> str:
-        lines = [f"Score: {self.score}/{self.max_score}"]
+        lines = [f"Score: {self.score}/{self.max_score}"
+                 + (f" (includes {self.bonus_score} bonus points on top of the {self.max_score})" if self.bonus_score else "")]
         for qid, r in self.per_question.items():
             mark = "✓" if r["correct"] else "✗"
             lines.append(f"  {mark} {qid:8} got={r['got']!r:<20} pts={r['points'] if r['correct'] else 0}")
@@ -507,7 +557,7 @@ def grade(submission: str | Path, key_path: str | Path, submitted_minute: int | 
     for qid, ref in (meta.get("param_cells") or {}).items():
         cells[f"PARAM_{qid}"] = ref
     got = read_answers(submission, cells=cells or None)
-    per, score, max_score = {}, 0, 0
+    per, score, max_score, bonus_score = {}, 0, 0, 0
     for qid, spec in key.items():
         expected = spec["answer"]
         extra = {}
@@ -526,8 +576,10 @@ def grade(submission: str | Path, key_path: str | Path, submitted_minute: int | 
         per[qid] = dict(correct=ok, got=got.get(qid), expected=expected, points=spec["points"], **extra)
         if not spec.get("bonus"):
             max_score += spec["points"]
+        elif ok:
+            bonus_score += spec["points"]
         score += spec["points"] if ok else 0
-    return GradeResult(score, max_score, per)
+    return GradeResult(score, max_score, per, bonus_score)
 
 
 # ---- all-in-one -----------------------------------------------------------------------
