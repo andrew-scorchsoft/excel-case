@@ -405,14 +405,14 @@ def make_case(seed: int = 3) -> Case:
     if K2 - (H1 + 2) > 1:                                  # a second self-check, never on or next to K2
         ex2 += f" After step {H1 + 2}: {len(alive_idx(H1 + 2))} alive indices, sum {alive(H1 + 2)}."
     # checkpoint step where the alive set changes on both sides, so an off-by-one step gives a different answer
-    l2 = case.level(2, "Superposition", f"Run the circuit up to and including step {K2} and report which indices are "
+    l2 = case.level(2, "Superposition", f"Run the circuit up to and including step {K2}, then add up the indices that are "
                     "'alive' (amplitude not zero). Build your simulator here: 32 rows (one per index), one column per "
                     "step. Everything after this reuses it.", points=200,
                     rules=["H, X, Z and RY (Target t) work on pairs of indices that differ only in bit t: i with bit "
                            "t = 0, and j = i + 2^t.",
                            "H: new(i) = (old(i) + old(j)) / √2, new(j) = (old(i) − old(j)) / √2.   "
                            "X: new(i) = old(j), new(j) = old(i).   Z: new(i) = old(i), new(j) = −old(j).",
-                           "RY, with h = RADIANS(Angle) / 2: new(i) = COS(h)·old(i) − SIN(h)·old(j), "
+                           "RY, with h = RADIANS(Angle) / 2 (Angle column, in degrees): new(i) = COS(h)·old(i) − SIN(h)·old(j), "
                            "new(j) = SIN(h)·old(i) + COS(h)·old(j).",
                            "CZ (c, t): multiply by −1 the amplitude of every index whose bits c and t are both 1. "
                            "CNOT and SWAP: the Level 1 list rules.",
@@ -433,7 +433,7 @@ def make_case(seed: int = 3) -> Case:
 
     CP, CK, CK2 = d["l3_example"]                           # example index and its two checkpoint steps
     l3 = case.level(3, "Interference", f"Run all {STEPS} steps and report one amplitude, minus sign included.", points=200,
-                    rules=["Decimal answers: round to 4 decimal places, like −0.1234 (anything within ±0.00006 of the "
+                    rules=["Decimal answers: round to 4 decimal places, like -0.1234 (anything within ±0.00006 of the "
                            "exact value is accepted). Keep the minus sign if there is one."],
                     story_beat="Positive and negative amplitudes cancel like waves, which is how BERTHA rules out bad dig sites.",
                     breadcrumb="The amplitudes are set. Time to see what BERTHA would actually do if you pressed 'measure'.")
