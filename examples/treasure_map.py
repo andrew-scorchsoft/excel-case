@@ -97,6 +97,24 @@ def blocked_steps(d: dict, n: int | None = None) -> list[int]:
     return [k for k in range(len(cells) - 1) if cells[k + 1] == cells[k]]
 
 
+def _n(n: int, noun: str) -> str:
+    """'1 single step', '7 single steps'."""
+    return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
+def _example_moves(d: dict) -> int:
+    """How many log rows the worked examples of Levels 2 and 3 cover: at least 3 and at least 6 single steps,
+    and, when the log hits the edge within its first 12 rows, far enough to include the first blocked step
+    (so the example lets a player check their edge handling too)."""
+    k = 3
+    while len(walk(d, k)) < 6 and k < len(d["moves"]):
+        k += 1
+    for kk in range(k, 13):
+        if blocked_steps(d, kk):
+            return kk
+    return k
+
+
 def label(pos) -> str:
     return f"{sheets.col(pos[1] + 1)}{pos[0] + 1}"
 
@@ -277,22 +295,25 @@ def make_case(seed: int = 7) -> Case:
     case = Case(
         title="Shipwreck Cove", tagline="Chart the island. Find the gems. Reach the castle.",
         seed=seed, time_limit_minutes=45,
-        objective="Read the island map, replay your old log to see where you went, then work out the fastest way to "
-                  "the castle while the tide rises and falls (in the last level, with the real clock).",
+        objective="Read the island map, replay your old log to see where you went, then find the fastest way to "
+                  "the gems and the castle while the tide rises and falls (in the last level, on the real clock).",
         hook="You wake on a beach with no memory, holding a soggy log in your own handwriting. "
              "Apparently you've been here before.",
         story=("The storm took the ship, the crew and most of your memory. It left you a map and a captain's log, "
                "and the log is written in YOUR handwriting: 40 moves made across this island, by you, before the "
                "wreck. Somewhere on the island, someone has lit a fire in an old castle.\n\n"
-               "The Map sheet is the island, one square per cell, each coded by terrain (D deep water, W water, "
-               "S sand, G grass, F forest, M mountain). Icons mark where you woke ▶, the gems 💎 scattered inland, "
-               "and the castle 🏰. The Log sheet lists your forgotten moves."),
-        mission=["Survey the island using the terrain codes on the Map sheet.",
-                 "Replay your own log, move by move from ▶, to find out where you went before the storm.",
-                 "Work out what that walk cost you and which gems were within reach.",
-                 "Find the quickest way to the castle on foot."],
+               "The Map sheet is the island, one square per cell, each coded by terrain (D deep water, W shallow "
+               "water, S sand, G grass, F forest, M mountain). Icons mark where you woke ▶, the gems 💎 scattered "
+               "inland, and the castle 🏰. The Log sheet lists your forgotten moves."),
+        mission=["Survey the island using the terrain codes on the Map sheet (Level 1).",
+                 "Replay your own log, move by move from ▶, to find out where you went before the storm (Level 2).",
+                 "Work out what that walk cost you and how far away the gems are (Levels 3 and 4).",
+                 "Find the fewest turns to reach each gem while the tide comes and goes (Level 5).",
+                 "Do it again on the real clock, for the castle and every gem (Level 6)."],
         rules=["Squares are named by the map's rulers (e.g. C7 = column C, row 7), not by Excel cell addresses. "
-               "The 30×30 map is the named range Map, so square C7 is INDEX(Map, 7, 3)."],
+               "The 30×30 map is the named range Map, so square C7 is INDEX(Map, 7, 3).",
+               "Every map cell holds one terrain letter, hidden under its colour (click a cell to see it), or an "
+               "icon: ▶ where you start, 💎 a gem, 🏰 the castle."],
         epilogue=("The castle is empty, but warm. On the library table lies a second chart, of a mountain riddled "
                   "with tunnels, and three words underlined: LOOK UP, LOOKOUT. "
                   "To be continued in Shipwreck Cove II: The Hollow Mountain."))
@@ -300,10 +321,12 @@ def make_case(seed: int = 7) -> Case:
 
     l1 = case.level(1, "Survey", "Use the Map sheet's terrain codes to answer two warm-up questions.",
                     rules=["Terrain codes: D deep water, W shallow water, S sand, G grass, F forest, M mountain. "
-                           "Count with COUNTIF over Map (the rulers and legend sit outside it)."],
+                           "Count with COUNTIF over Map (the rulers and legend sit outside it).",
+                           "An icon square holds its icon in place of a letter. Icons only ever sit on land, so "
+                           "they are never water."],
                     story_beat="Dawn. Before you go anywhere, you need to know where the sea ends and the island begins.",
                     breadcrumb="Half-buried in the sand by your feet: your own log, the ink still running.")
-    l1.q("L1Q1", "How many squares are water of either kind (D or W)?",
+    l1.q("L1Q1", "How many of the map's 900 squares are water of either kind (D or W)?",
          lambda c: sum(v in ("D", "W") for row in c["grid"] for v in row),
          excel_formula='COUNTIF(Map,"D")+COUNTIF(Map,"W")',
          explanation="Count both water codes over the whole Map range (the icons are not water).",
@@ -319,13 +342,21 @@ def make_case(seed: int = 7) -> Case:
              c.data, pi_ - (MAP_R0 - 1), pj_ - (MAP_C0 - 1))})
 
     l2 = case.level(2, "The log", "Replay the 40 moves on the Log sheet, starting at ▶.",
-                    rules=["Heading N is up, S down, E right, W left (compass W, nothing to do with W water). Steps = "
-                           "how many squares in a straight line.",
-                           "If a step would leave the map you stay put; the rest of that move is spent standing at the edge."],
+                    rules=["Each Log row is one move. Heading N is up the map, S down, E right, W left (compass W, "
+                           "nothing to do with W water). Steps is how many squares you go in that direction, one "
+                           "square per step.",
+                           "Terrain never stops this walk: past-you waded and climbed straight across everything.",
+                           "The map edge does. A step that would take you off the map is used up, but you stay where "
+                           "you are, so a move that runs into the edge simply ends there."],
                     story_beat="Forty moves in your own scrawl. Past-you clearly knew where they were going. Present-you does not.",
                     breadcrumb="Your boots are full of sand and your legs are screaming. What did past-you put them through?")
+    EXM = _example_moves(d)               # a short prefix of the log that already runs into the edge, if one exists
     l2.q("L2Q1", "After all 40 moves of the log, which square are you on? (ruler coordinates, e.g. C7)", lambda c: label(walk(c.data)[-1]),
-         answer_type="text", example=f"after the first 3 moves you are on {label(walk(d, 3)[-1])}.",
+         answer_type="text",
+         example=f"you start on {label(d['start'])}. After the first {EXM} moves you are on {label(walk(d, EXM)[-1])}"
+                 + (f" ({_n(len(blocked_steps(d, EXM)), 'step')} of those moves "
+                    f"{'was' if len(blocked_steps(d, EXM)) == 1 else 'were'} blocked by the edge)."
+                    if blocked_steps(d, EXM) else "."),
          explanation=lambda c: (f"Start at ▶ ({label(c['start'])}). Each move is a straight line, so clamping the "
                                 f"end of each move to rows 1–30 and columns 1–30 is the same as clamping every "
                                 f"step. The route ends at {label(walk(c.data)[-1])}; see the Route sheet."),
@@ -336,27 +367,38 @@ def make_case(seed: int = 7) -> Case:
                            'SUBSTITUTE(ADDRESS(1,INDEX(p,2),4),"1","")&INDEX(p,1))   // r0,c0 = position of ▶'))
 
     l3 = case.level(3, "Weary legs", "Price every single step of your Level 2 walk.",
-                    rules=["Entering a square costs energy: S, G and icon squares 1; F 2; W 3; M 5; D 8.",
-                           "A step blocked at the edge still counts: you pay for the square you're standing on."],
+                    rules=["Every single step costs the energy of the square it lands on: S, G and icon squares "
+                           "(▶ 💎 🏰) 1; F 2; W 3; M 5; D 8. Standing on ▶ at the start costs nothing.",
+                           "A step blocked at the edge (Level 2) is still paid for: you pay again for the square "
+                           "you are standing on."],
                     story_beat="The quartermaster kept an energy ledger for every sailor. Old habits: tot up your own.",
                     breadcrumb="Where the log ends, the old gem-compass on your belt starts to tick.")
-    l3.q("L3Q1", "What is the total energy spent over the whole log (every single step)?",
+    l3.q("L3Q1", "What is the total energy spent over the whole log (add up every single step of all 40 moves)?",
          lambda c: sum(COST[terrain_at(c.data, i, j)] for i, j in walk(c.data)),
-         example=(f"the first log row ({d['moves'][0][0]} {d['moves'][0][1]}, i.e. {d['moves'][0][1]} single steps) "
-                  f"costs {sum(COST[terrain_at(d, i, j)] for i, j in walk(d, 1))} energy."),
+         example=(f"the first {EXM} moves are {_n(len(walk(d, EXM)), 'single step')}"
+                  + (f" ({len(blocked_steps(d, EXM))} of them blocked by the edge)" if blocked_steps(d, EXM) else "")
+                  + f" and cost {sum(COST[terrain_at(d, i, j)] for i, j in walk(d, EXM))} energy in total."),
+         misreadings={"blocked steps cost nothing": lambda c: sum(
+             COST[terrain_at(c.data, i, j)] for k, (i, j) in enumerate(walk(c.data))
+             if k not in set(blocked_steps(c.data)))},
          explanation=("Expand the log into single steps and price the square entered by each one. A step "
                       "blocked at the edge re-enters the same square and is still paid for. The Route sheet "
                       "lists the cost of every move."))
 
     l4 = case.level(4, "Gem radar", "Measure how far the gems 💎 are.",
-                    rules=["Distance = |rows apart| + |columns apart| (Manhattan distance)."],
+                    rules=["Distance between two squares = rows apart + columns apart (Manhattan distance), e.g. "
+                           "C7 to E4 is 3 + 2 = 5. Terrain does not matter here.",
+                           f"A gem is a Map cell holding the 💎 character; there are {len(d['gems'])}. To match it in "
+                           f"a formula, copy the character from a gem cell or the Map legend: COUNTIF(Map, \"💎\") "
+                           f"gives {len(d['gems'])}."],
                     story_beat="The compass only senses gems within a few squares. Past-you was standing on a fortune.",
                     breadcrumb="From the ridge you see it plainly now: smoke rising from the castle. Someone is home.")
     def near_sum(c, k=8):
         ei, ej = walk(c.data)[-1]
         return sum((i + 1) * 100 + (j + 1) for i, j in c["gems"] if abs(i - ei) + abs(j - ej) <= k)
-    l4.q("L4Q1", "Gem checksum: add up row×100 + column (ruler numbers, so A = 1) for every gem within distance 8 of "
-                 "where the log ends (that end square itself is distance 0).", near_sum,
+    l4.q("L4Q1", "Gem checksum: take every gem at distance 8 or less from the square where the log ends (your L2Q1 "
+                 "answer) and add up row × 100 + column number for those gems. Ruler numbers: row 7 is 7; column A "
+                 "is 1, B is 2, … AD is 30.", near_sum,
          example="a gem on square C7 would add 7×100 + 3 = 703.",
          explanation=lambda c: f"From the Level 2 end square {label(walk(c.data)[-1])}, keep the 💎 with "
                                "|Δrow|+|Δcol| ≤ 8 and add their row×100+column codes.",
@@ -367,28 +409,38 @@ def make_case(seed: int = 7) -> Case:
                           (i + 1) * 100 + (j + 1) for i, j in c["gems"]
                           if max(abs(i - walk(c.data)[-1][0]), abs(j - walk(c.data)[-1][1])) <= 8)})
     total_dist = lambda c: sum(abs(i - c["start"][0]) + abs(j - c["start"][1]) for i, j in c["gems"])
-    l4.q("L4Q2", "Add up the distances from ▶ to every gem on the island.", total_dist,
+    l4.q("L4Q2", f"Add up the distances from ▶ to every gem on the island (all {len(d['gems'])} of them).", total_dist,
          example="a gem 3 rows up and 4 columns left of ▶ is at distance 7.",
          explanation="One array formula: SUM over the 💎 cells of ABS(Δrow)+ABS(Δcol) from ▶.",
          misreadings={"straight-line (Euclidean) distance, rounded": lambda c: round(sum(
              ((i - c["start"][0]) ** 2 + (j - c["start"][1]) ** 2) ** 0.5 for i, j in c["gems"]))})
 
-    l5 = case.level(5, "Low tide", "Find the fewest steps from ▶ to each gem when the tide comes and goes.\n\n"
+    l5 = case.level(5, "Low tide", "Find the fewest turns it takes to get from ▶ to each gem while the tide comes "
+                    "and goes.\n\n"
                     "Tip: the tide makes time part of where you are. The same square at a different point of the "
-                    "4-step cycle (step MOD 4) is a different situation, so search over (square, step MOD 4).",
-                    rules=["Each turn you step N/S/E/W or wait where you are. Either takes one step of time. You start "
-                           "on ▶ at time 0.",
-                           "Mountains (M) and deep water (D) are never allowed.",
-                           "Right after steps 2, 3, 6, 7, 10, 11, … (step number MOD 4 = 2 or 3) it is HIGH TIDE: you "
-                           "must not be standing on shallow water (W). After every other step W is fine."],
-                    story_beat="The tide rolls in and out with every step you take. Shallow water is a road one moment "
+                    "4-turn tide cycle is a different situation, so search over (square, turn number MOD 4), not "
+                    "over squares alone.",
+                    rules=["Time now passes in turns, numbered 1, 2, 3, … In each turn you either step one square "
+                           "N, S, E or W, or wait where you are. You are on ▶ before turn 1. This is a new walk: "
+                           "forget the log and the energy costs.",
+                           "You may never enter mountains (M) or deep water (D), or leave the map. Sand, grass, "
+                           "forest and icon squares are always fine.",
+                           "Shallow water (W) depends on the tide. Turns 2, 3, 6, 7, 10, 11, … (turn number MOD 4 = "
+                           "2 or 3, where MOD is the remainder after dividing) are HIGH TIDE: you must not be on a "
+                           "W square when such a turn ends. When any other turn ends (1, 4, 5, 8, 9, …) you may be "
+                           "on W.",
+                           "The fewest turns to a square = the number of the earliest turn that can end on it. "
+                           "Waiting turns count."],
+                    story_beat="The tide rolls in and out as you walk. Shallow water is a road one moment "
                                "and a trap the next.",
                     breadcrumb="Then the clock on the castle tower starts to chime, and the sea begins to follow it.")
     tide = lambda c: tide_bfs(c.data)[0]
-    l5.q("L5Q1", "Add up the fewest steps from ▶ to every gem under the tide rule. Count any unreachable gem as 0.",
+    l5.q("L5Q1", f"Work out the fewest turns from ▶ to each of the {len(d['gems'])} gems (each gem on its own, always "
+                 "starting from ▶ before turn 1), then add those numbers up. A gem that can never be reached "
+                 "counts 0.",
          lambda c: sum(tide(c).get(g, 0) for g in c["gems"]),
-         example=f"under the tide rule the castle is {tide_bfs(d)[0].get(d['castle'], 'unreachable')} steps from ▶ "
-                 f"(without the tide it would be {gen.bfs(d['grid'], d['start'], lambda v: v not in ('M', 'D')).get(d['castle'])}).",
+         example=f"under the tide rule the fewest turns from ▶ to the castle 🏰 is {tide_bfs(d)[0].get(d['castle'], 'unreachable')} "
+                 f"(if W were always allowed it would be {gen.bfs(d['grid'], d['start'], lambda v: v not in ('M', 'D')).get(d['castle'])}).",
          explanation=("Breadth-first search over (square, tide phase) states: the same square at different points in the "
                       "4-step tide cycle are different states, and waiting is a move (sometimes the fastest way across "
                       "a channel is to wait for low tide). A plain BFS LAMBDA gives the wrong numbers because it "
@@ -406,23 +458,31 @@ def make_case(seed: int = 7) -> Case:
     case.ctx.extra["live_table"] = table
     EXD = 3
     l6 = case.level(6, "Live tide",
-                    "The tide now follows the REAL clock. Find your arrival times for a departure minute you "
-                    "choose, and hand in before you leave.",
-                    rules=["Event minute = minutes since the start time typed on the Live Tide sheet (it shows the "
-                           "current minute and the island right now).",
-                           "Water height at event minute m = TideA[m MOD 5] + TideB[m MOD 7], from 0 to 3 (tables on "
-                           "the Live Tide sheet).",
-                           "Each water square shows its depth (1–3). It is walkable only while depth ≤ 3 − water "
-                           "height. D and M never are; land always is.",
-                           "You leave ▶ at minute D. Each step or wait takes one minute; after every minute you must "
-                           "stand on a walkable square."],
+                    "The tide now follows the real clock. Work out the earliest minute you can reach the castle and "
+                    "each gem: first leaving ▶ at minute 0, then leaving at a minute that you choose.",
+                    rules=["Time is now in event minutes: minute 0 is the moment the event starts. Level 5's 4-turn "
+                           "tide no longer applies.",
+                           "Water height at minute m = the TideA value under (m MOD 5) + the TideB value under "
+                           "(m MOD 7), a number from 0 to 3. Both tables are on the Live Tide sheet and are numbered "
+                           "from 0, so in Excel: INDEX(TideA, MOD(m,5)+1) + INDEX(TideB, MOD(m,7)+1).",
+                           "The Live Tide sheet's map (named range Depths) is the Map with every W replaced by that "
+                           "square's depth, 1 to 3. At minute m a shallow-water square is walkable only if its "
+                           "depth ≤ 3 − water height at minute m. Deep water and mountains are never walkable; "
+                           "sand, grass, forest and icon squares always are.",
+                           "You are on ▶ at your departure minute. Every minute you step one square N, S, E or W, "
+                           "or wait (waiting on ▶ is fine). A step or wait that begins at minute m ends at minute "
+                           "m + 1, and the square you are on then must be walkable at minute m + 1.",
+                           "The Live Tide sheet's clock is only a viewer of the island right now. Your answers "
+                           "depend on the tables, the depths and the departure minute, nothing else."],
                     story_beat="Smoke from the castle is thinning. Down on the beach the sea breathes in and out "
                                "with the clock on the wall: a channel that is a road now may be a river in five minutes.")
-    l6.q("L6Q1", "Warm-up: leave ▶ at event minute 0. Live-tide checksum: the earliest event minute you can stand on "
-                 "the castle, plus the earliest event minute you can stand on each gem (an unreachable gem counts 0).",
+    l6.q("L6Q1", "Warm-up: leave ▶ at event minute 0. Live-tide checksum = the earliest event minute at which you "
+                 f"can be standing on the castle + the same for each of the {len(d['gems'])} gems (every target on "
+                 "its own, always leaving ▶ at minute 0; a gem you can never reach counts 0).",
          lambda c: table[0],
-         example=(f"leaving at minute 0 you first stand on the castle at minute {castle_at[0]}; leaving at minute 13 "
-                  f"you get there at minute {castle_at[13]}. Leaving at minute {EXD}, the whole checksum is {table[EXD]}."),
+         example=(f"leaving at minute 0 you can first stand on the castle at minute {castle_at[0]}; leaving at minute 13 "
+                  f"you get there at minute {castle_at[13]} (the minute on the clock, not the minutes walked). "
+                  f"Leaving at minute {EXD}, the whole checksum is {table[EXD]}."),
          explanation=lambda c: (f"Search over (square, minute MOD 35): the water height repeats every 35 minutes, so "
                                 f"the same square at a different point of that cycle is a different state. Record the "
                                 f"first minute you reach each square. Leaving at 0 the castle is reached at minute "
@@ -434,12 +494,15 @@ def make_case(seed: int = 7) -> Case:
                           lambda b: b.get(c["castle"], 0) + sum(b.get(g, 0) for g in c["gems"]))(
                           gen.bfs(c["grid"], c["start"], lambda v: v not in ("M", "D")))})
     DEF_D = 40
-    l6.q("L6Q2", "Leave ▶ at YOUR departure minute D (the box above). What is the live-tide checksum (castle + every "
-                 "gem, as in L6Q1)?", lambda c: table[DEF_D],
+    l6.q("L6Q2", "Now leave ▶ at your own departure minute D (the yellow box just above this one). What is the "
+                 "live-tide checksum, worked out exactly as in L6Q1 but leaving at minute D? This answer gets no ✔ "
+                 "on the sheet because it depends on D, so test your method on L6Q1 and its example first.",
+         lambda c: table[DEF_D],
          dynamic=dict(param="departure minute D",
-                      prompt="your departure minute D (event minutes, 0–179). It must be no earlier than the minute "
-                             "you hand in your answers, or this question scores 0. Too early and you won't be ready; "
-                             "too late and the tide has moved on, so your answer has to match the D you choose.",
+                      prompt="your departure minute D, a whole number from 0 to 179, and type it in the yellow box "
+                             "on this row. At a live event D must not be earlier than the event minute at which "
+                             "you hand in your file (you cannot set off before you have finished planning), or "
+                             "L6Q2 scores 0. Practising on your own: any D from 0 to 179 will do.",
                       default=DEF_D, table=table, rule="D ≥ minute handed in"),
          explanation=lambda c: ("Travel time depends on when you leave: over one 35-minute cycle it ranges from "
                                 f"{min(d['live_travel'])} to {max(d['live_travel'])} minutes. A general search that takes "
@@ -447,17 +510,28 @@ def make_case(seed: int = 7) -> Case:
          points=0)
 
     b = case.level(99, "Cartographer", "One for the map nerds: a column-by-column count.", bonus=True, points=40)
-    b.q("B1", "Which column letter contains the most forest (F) squares? (ties: leftmost)",
+    b.q("B1", "Which column of the map (ruler letter, A to AD) holds the most forest (F) cells? If several "
+              "columns tie, give the leftmost.",
         lambda c: sheets.col(1 + max(range(COLS), key=lambda j: (sum(c['grid'][i][j] == 'F' for i in range(ROWS)), -j))),
         answer_type="text", explanation="Count F in each column (BYCOL + COUNTIF) and take the first maximum.",
+        example=f"column A holds {_n(sum(d['grid'][i][0] == 'F' for i in range(ROWS)), 'F cell')} "
+                f"and column B holds {sum(d['grid'][i][1] == 'F' for i in range(ROWS))}.",
         solution_formula='INDEX(CHAR(64+SEQUENCE(1,26)),XMATCH(MAX(BYCOL(Map,LAMBDA(c,COUNTIF(c,"F")))),BYCOL(Map,LAMBDA(c,COUNTIF(c,"F")))))   // A..Z only; extend for AA..AD')
     case.cast = [("🧭", "You", "a cartographer with no memory and a soggy log"),
                  ("📜", "Past-you", "whoever wrote that log, and clearly knew the island"),
                  ("🏰", "The castle", "someone has lit a fire in it")]
-    case.glossary = {"Square / cell": "one map position, named by the rulers, e.g. C7 = column C, row 7.",
-                     "Manhattan distance": "|rows apart| + |columns apart|: steps if you can only move N/S/E/W.",
+    case.glossary = {"Square": "one map position, named by the rulers, e.g. C7 = column C, row 7.",
+                     "Icon square": "a square holding ▶ (start), 💎 (gem) or 🏰 (castle) in place of a terrain letter. "
+                                    "Always land.",
+                     "Move / step": "a move is one row of the Log; a step is one square of it (a move of 3 steps "
+                                    "goes 3 squares).",
+                     "Manhattan distance": "rows apart + columns apart: the steps needed if you can only go N/S/E/W.",
                      "Checksum": "one number that sums up many (e.g. add up row×100 + column), so it can't be guessed.",
-                     "MOD 4": "the remainder after dividing by 4 (used for the tide cycle)."}
+                     "Turn (Level 5)": "one unit of time: a single step or a wait.",
+                     "MOD": "the remainder after dividing, e.g. 10 MOD 4 = 2. In Excel: MOD(10, 4).",
+                     "Tide cycle": "the tide repeats: every 4 turns in Level 5, every 35 minutes (5 × 7) in Level 6.",
+                     "Event minute (Level 6)": "whole minutes since the event started; the start is minute 0.",
+                     "Departure minute D": "the event minute at which you leave ▶ in L6Q2. You choose it."}
     case.codex = ("L4Q1", "L", 1, 6)          # a big answer space (L5Q1 was only ~440 plausible values)
     case.icon, case.accent = "🧭", "0E6E6E"
     case.finale = 'All answers in. The castle door creaks open, and the fire is still warm.'
