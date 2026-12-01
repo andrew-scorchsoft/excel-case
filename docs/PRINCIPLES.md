@@ -78,7 +78,7 @@ Guidelines that the checks can't fully enforce:
   here". Ambiguous scope is the most common accidental obscurity.
 - **Solvable from the sheet alone.** No level may need outside knowledge (a theorem, a named algorithm, a
   physics fact). If an insight is needed, the case states a checkable fact that leads to it, like the
-  Tower's engineer's note ("floor t + 2^k = floor t shifted ±2^k, overlaps cancel"). From that, players can
+  Tower's engineer's note ("for any power of two p, floor t + p is floor t copied twice, moved p left and p right; a cell lit by both copies is dark"). From that, players can
   rediscover Lucas' theorem without ever hearing of it. Experts may be faster; outsiders must still be able to get there.
 - **Self-checks over secrecy.** Worked examples, test views (AHOY) and
   self-verifying mechanics (route cost → camera angle) let players know

@@ -521,8 +521,8 @@ def make_case(seed: int = 7) -> Case:
                           c.data, gen.bfs(c["grid"], c["start"], lambda v: v not in ("M", "D")))})
     DEF_D = 40
     l6.q("L6Q2", "Now leave ▶ at your own departure minute D (the yellow box just above this one). What is the "
-                 "live-tide checksum, worked out exactly as in L6Q1 but leaving at minute D? This answer gets no ✔ "
-                 "on the sheet because it depends on D, so test your method on L6Q1 and its example first.",
+                 "live-tide checksum, worked out exactly as in L6Q1 but leaving at minute D? The answer is checked "
+                 "against the D in that box, so fill in D first and change both together.",
          lambda c: table[DEF_D],
          dynamic=dict(param="departure minute D",
                       prompt="your departure minute D, a whole number from 0 to 179, and type it in the yellow box "
