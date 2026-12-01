@@ -42,11 +42,11 @@ class Racer:
         return cls(initial, name, icon, *stats_from_build(*build), ability, tuple(build))
 
     def describe(self) -> str:
-        return {"BigWheels": "Big Wheels: sand only slows them to 3 (not 2).",
-                "Skater": "Skater: speeds up normally on ice.",
-                "Slipstreamer": "Slipstreamer: slipstream gives +2 (not +1).",
-                "Rocket": "Rocket: boost pads give top speed + 3 (not + 2).",
-                "Hopper": "Hopper: may use the lava ramp (see the ramp rule).",
+        return {"BigWheels": "Big Wheels: on sand their speed limit is 3 (not 2).",
+                "Skater": "Skater: ice is plain road for them (they speed up as usual; corner limits apply).",
+                "Slipstreamer": "Slipstreamer: slipstream gives +2 top speed (not +1).",
+                "Rocket": "Rocket: on a boost pad the new speed is top speed + 3 (not + 2).",
+                "Hopper": "Hopper: the only one who can jump the lava (lava ramp rule, Level 2).",
                 "": "No special ability."}[self.ability]
 
 
