@@ -198,8 +198,8 @@ def _try_generate(r) -> dict | None:
     on_foot = [("S", *d["well"])] + [("S", *m) for m in mouths if ("S", *m) in surf_reach]
     if sum(surf_reach[t] for t in on_foot) == sum(unit[t] for t in on_foot):
         return None
-    tour = grand_tour(d)[0]
-    if tour in (grand_tour(d, fixed=("A", "B", "C"))[0], sum(costs)):
+    tour, fixed_abc = grand_tour(d)[0], grand_tour(d, fixed=("A", "B", "C"))[0]
+    if len({tour, fixed_abc, sum(costs)}) < 3:
         return None
     return d
 
@@ -403,7 +403,8 @@ def make_case(seed: int = 21) -> Case:
                       "only matter in L2Q2."),
          misreadings={"every land square (climb rule ignored)": lambda c: sum(x >= 1 for row in alt for x in row),
                       "every land square except the three lookouts": lambda c: sum(x >= 1 for row in alt for x in row) - 3},
-         example=f"map row {ex_row + 1} has {ex_land} land squares (altitude 1 or more); you can reach {ex_reach} of them.")
+         example=f"map row {ex_row + 1} has {ex_land} land square{'s' if ex_land != 1 else ''} (altitude 1 or more); "
+                 f"you can reach {ex_reach} of them.")
     well = ("S", *d["well"])
     targets = [well] + [("S", *m) for m in sorted(d["mouths"]) if ("S", *m) in surf_only]
     l2.q("L2Q2", f"Add up the cheapest surface-only costs from ▶ to the old well (square {lab(*d['well'])}) and to "
@@ -591,7 +592,15 @@ def make_case(seed: int = 21) -> Case:
             "outside NEAR..FAR, so skipping clipping, swapping the rotation order or using banker's rounding "
             "leaves the screen unreadable. The slab is placed in front of the origin on purpose; points near "
             "the origin are at depth ≈ R from every angle and couldn't be hidden.",
-            "A known test view (AHOY at yaw 0) lets players debug the camera before trusting their route costs.",
+            "A known test view (AHOY at yaw 0) lets players debug the camera before trusting their route costs. At "
+            "yaw 0 and pitch 0 every sine is 0, so a camera with a wrong sign, a missing RADIANS or the wrong rotation "
+            "order still draws AHOY. The Crystals sheet therefore also lists check values at yaw 30, pitch 40, which "
+            "only a fully correct camera reproduces. Without it a player facing noise at a lookout cannot tell a "
+            "camera bug from a wrong route cost.",
+            "The flood fill in L2Q1 is tested by construction: the generator only accepts islands where at least "
+            f"{MIN_CUT_OFF} land squares besides the lookouts are cut off (by cliffs or sea). Before that, most seeds "
+            "gave 'all land minus the three lookouts' (503), so a COUNTIF answered it and the answer repeated "
+            "across seeds.",
         ],
         "Traps & alternative routes": [
             "Exploration (playtest feedback: 'is finding where to look spoon-fed?'): the route key fixes each "
@@ -620,8 +629,11 @@ def make_case(seed: int = 21) -> Case:
             "is on the Case or Viewport sheet. There are no secret mechanics.",
             "Levels state their scope explicitly ('surface only' in L2, 'everything counts' from L3), because an "
             "ambiguous scope would make the case hard by obscurity rather than skill.",
-            "Debugging aids are built in: worked examples, the AHOY test view, and the viewport itself as a "
-            "self-check on route costs.",
+            "Debugging aids are built in: worked examples, the AHOY test view, camera check values at a second "
+            "setting, the surveyor's tally, and the viewport itself as a self-check on route costs.",
+            "The tilt search has a stated stopping rule: the right pitch is the only one with five letters in "
+            "screen rows 3–9 and every other pixel dark. The generator rejects scenes where another pitch at the "
+            "right yaw is that clean, because one degree off the word is still readable but shifted and smeared.",
             "The difficulty comes from execution: modelling two layers and one-way edges in a spreadsheet, and "
             "getting seven chained camera formulas exactly right.",
             "Story continuity (the castle chart from part I, BERTHA-Q's crystal survey, the 'Season 2' vault) "

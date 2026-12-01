@@ -25,28 +25,39 @@ GEM, CASTLE, START = ICONS["treasure"], ICONS["castle"], ICONS["start"]
 
 
 def generate(seed: int) -> dict:
-    """Retry islands until the data genuinely tests the tide rule (see _tide_matters)."""
-    for attempt in range(200):
+    """Retry islands until the data genuinely tests the rules: the edge rule (see _edge_matters), the Level 5
+    tide (see _tide_matters) and the Level 6 live tide (see choose_live_tide). Every check is bounded, so an
+    unlucky island is dropped after a few seconds instead of stalling the build."""
+    for attempt in range(3000):
         d = _generate_once(gen.rng(seed * 1000 + attempt))
-        if _tide_matters(d):
+        if _edge_matters(d) and _tide_matters(d) and choose_live_tide(d, seed):
             return d
-    raise RuntimeError("no island where the tide matters for this seed")
+    raise RuntimeError("no island where the edge and both tides matter for this seed")
+
+
+def _edge_matters(d) -> bool:
+    """The log must run into the map edge at least once, so the 'blocked step' rules of Levels 2 and 3 are
+    really tested (a walk that never touches the edge gives the same answers whatever you do there)."""
+    return len(blocked_steps(d)) >= 1
 
 
 def _tide_matters(d) -> bool:
-    def total(**kw):
-        best = tide_bfs(d, **kw)[0]
-        return sum(best.get(g, 0) for g in d["gems"]), d["castle"] in best
-    proper, castle_ok = total()
-    variants = [total(use_tide=False)[0], total(high=(0, 1))[0], total(wait=False)[0]]
     ei, ej = walk(d)[-1]
-    on_boundary = any(abs(i - ei) + abs(j - ej) == 8 for i, j in d["gems"])   # tests '≤ 8' vs '< 8'
-    if tide_bfs(d)[0].get(d["castle"], 0) < 15:    # the castle should be a real journey, not next door
-        return False
     if (ei, ej) in d["gems"]:            # expert: ending on a gem makes 'within 8' ambiguous to some; avoid it
         return False
-    return (castle_ok and len({proper, *variants}) == 4
-            and abs(proper - variants[0]) >= 0.1 * proper and on_boundary)
+    if not any(abs(i - ei) + abs(j - ej) == 8 for i, j in d["gems"]):         # tests '≤ 8' vs '< 8'
+        return False
+    best = tide_bfs(d)[0]
+    if best.get(d["castle"], 0) < 15:    # the castle should be a real journey (and reachable), not next door
+        return False
+    if best[d["castle"]] == gen.bfs(d["grid"], d["start"], lambda v: v not in ("M", "D")).get(d["castle"]):
+        return False                     # the tide must change the castle route (L5's example, and L6 needs it)
+    def total(**kw):
+        b = tide_bfs(d, **kw)[0] if kw else best
+        return sum(b.get(g, 0) for g in d["gems"])
+    proper = total()
+    variants = [total(use_tide=False), total(high=(0, 1)), total(wait=False)]
+    return len({proper, *variants}) == 4 and abs(proper - variants[0]) >= 0.1 * proper
 
 
 def _generate_once(r) -> dict:
@@ -78,6 +89,12 @@ def walk(d: dict, n: int | None = None) -> list[tuple[int, int]]:
                 i, j = ni, nj
             cells.append((i, j))
     return cells
+
+
+def blocked_steps(d: dict, n: int | None = None) -> list[int]:
+    """Indexes (into walk()) of the single steps that were blocked by the map edge."""
+    cells = [d["start"], *walk(d, n)]
+    return [k for k in range(len(cells) - 1) if cells[k + 1] == cells[k]]
 
 
 def label(pos) -> str:
@@ -177,59 +194,86 @@ def live_ok(d, dep, i, j, m) -> bool:
     return True
 
 
-def live_first(d, D: int, dep=None, horizon: int = 400) -> dict:
-    """{square: earliest event minute you can stand on it}, leaving ▶ at minute D. Steps or waits take one minute
-    each; after every minute you must be on a walkable square. Time-expanded BFS over (square, minute MOD 35)."""
+def live_masks(d, dep=None) -> list[int]:
+    """For each minute phase p = m MOD 35: the walkable squares as one big integer (bit i*COLS + j)."""
     dep = dep or depth_map(d)
-    seen = {(*d["start"], D % LIVE_PERIOD)}
-    frontier, m, first = [d["start"]], D, {d["start"]: D}
-    while frontier and m < D + horizon and len(seen) < ROWS * COLS * LIVE_PERIOD:
+    return [sum(1 << (i * COLS + j) for i in range(ROWS) for j in range(COLS) if live_ok(d, dep, i, j, p))
+            for p in range(LIVE_PERIOD)]
+
+
+_NOT_COL0 = sum(1 << (i * COLS + j) for i in range(ROWS) for j in range(1, COLS))
+_NOT_COLN = sum(1 << (i * COLS + j) for i in range(ROWS) for j in range(COLS - 1))
+_ALL = (1 << (ROWS * COLS)) - 1
+
+
+def live_first(d, D: int, dep=None, masks: list[int] | None = None) -> dict:
+    """{square: earliest event minute you can stand on it}, leaving ▶ at minute D. Steps or waits take one minute
+    each; after every minute you must be on a square that is walkable at that minute.
+
+    Literal minute-by-minute simulation of the set of squares you could be standing on (kept as a bitmask, so a
+    whole minute is five shifts). It stops when that set equals the set 35 minutes earlier: the tide repeats
+    every 35 minutes, so from then on nothing new can ever be reached. Exact, with no time horizon."""
+    masks = masks or live_masks(d, dep)
+    si, sj = d["start"]
+    cur = 1 << (si * COLS + sj)
+    seen, first, m, history = cur, {d["start"]: D}, D, []
+    while True:
+        history.append(cur)
+        if len(history) > LIVE_PERIOD and history[-1 - LIVE_PERIOD] == cur:
+            return first
         m += 1
-        nxt = []
-        for i, j in frontier:
-            for a, b in ((0, 0), *gen.DIRS.values()):
-                x, y = i + a, j + b
-                if 0 <= x < ROWS and 0 <= y < COLS and live_ok(d, dep, x, y, m) and (x, y, m % LIVE_PERIOD) not in seen:
-                    seen.add((x, y, m % LIVE_PERIOD)); nxt.append((x, y))
-                    first.setdefault((x, y), m)
-        frontier = nxt
-    return first
+        cur = (cur | ((cur << 1) & _NOT_COL0) | ((cur >> 1) & _NOT_COLN) | ((cur << COLS) & _ALL) | (cur >> COLS)) \
+            & masks[m % LIVE_PERIOD]
+        new = cur & ~seen
+        seen |= cur
+        while new:
+            low = new & -new
+            first[divmod(low.bit_length() - 1, COLS)] = m
+            new ^= low
 
 
-def live_arrival(d, D: int, dep=None) -> int | None:
-    return live_first(d, D, dep).get(d["castle"])
+def live_arrival(d, D: int, dep=None, masks=None) -> int | None:
+    return live_first(d, D, dep, masks).get(d["castle"])
 
 
-def live_checksum(d, D: int, dep=None) -> int:
+def live_checksum(d, D: int, dep=None, masks=None) -> int:
     """Castle arrival minute + earliest minute at every gem (unreachable gems count 0)."""
-    f = live_first(d, D, dep)
+    f = live_first(d, D, dep, masks)
     return f.get(d["castle"], 0) + sum(f.get(g, 0) for g in d["gems"])
 
 
-def choose_live_tide(d, seed: int) -> None:
-    """Pick the two tide tables so the departure minute genuinely matters (travel time varies with D)."""
+def choose_live_tide(d, seed: int, max_tables: int = 4) -> bool:
+    """Pick the two tide tables so the departure minute genuinely matters (travel time varies with D).
+    Returns False when the first ``max_tables`` usable table pairs do not manage it, which means this island's
+    castle route barely touches the water: the caller then moves on to another island. (This used to try 300
+    pairs and then raise, which took a quarter of an hour and killed the build for about one seed in three.)"""
     r = gen.rng(seed * 31 + 7)
     dep = depth_map(d)
+    tried = 0
     for _ in range(300):
         d["tideA"] = [r.choice([0, 1]) for _ in range(5)]
         d["tideB"] = [r.choice([0, 1, 2]) for _ in range(7)]
         hs = [live_height(d, m) for m in range(LIVE_PERIOD)]
         if min(hs) != 0 or max(hs) != 3:
             continue
-        travel = [live_arrival(d, D, dep) for D in range(LIVE_PERIOD)]
+        tried += 1
+        if tried > max_tables:
+            break
+        masks = live_masks(d, dep)
+        firsts = [live_first(d, D, dep, masks) for D in range(LIVE_PERIOD)]
+        travel = [f.get(d["castle"]) for f in firsts]
         if None in travel:
             continue
         travel = [t - D for D, t in enumerate(travel)]
-        sums = {live_checksum(d, D, dep) for D in range(LIVE_PERIOD)}
+        sums = {f[d["castle"]] + sum(f.get(g, 0) for g in d["gems"]) for f in firsts}
         if len(set(travel)) >= 5 and max(travel) - min(travel) >= 6 and len(sums) >= LIVE_PERIOD - 3:
             d["live_travel"] = travel
-            return
-    raise RuntimeError("no live tide makes the departure minute matter")
+            return True
+    return False
 
 
 def make_case(seed: int = 7) -> Case:
-    d = generate(seed)
-    choose_live_tide(d, seed)
+    d = generate(seed)                    # also picks the Level 6 tide tables (d["tideA"], d["tideB"])
     case = Case(
         title="Shipwreck Cove", tagline="Chart the island. Find the gems. Reach the castle.",
         seed=seed, time_limit_minutes=45,
@@ -356,8 +400,9 @@ def make_case(seed: int = 7) -> Case:
 
     # ---------------- L6: the live tide ----------------
     dep = depth_map(d)
-    table = {D: live_checksum(d, D, dep) for D in range(LIVE_WINDOW)}
-    castle_at = {D: live_arrival(d, D, dep) for D in (0, 3, 13)}
+    masks = live_masks(d, dep)
+    table = {D: live_checksum(d, D, dep, masks) for D in range(LIVE_WINDOW)}
+    castle_at = {D: live_arrival(d, D, dep, masks) for D in (0, 3, 13)}
     case.ctx.extra["live_table"] = table
     EXD = 3
     l6 = case.level(6, "Live tide",
@@ -603,7 +648,8 @@ def build(seed: int = 7, outdir: str | Path = "out/treasure_map"):
         sheets.set_widths(ws, {1: 2, 2: 12, 3: 16, 4: 16})
         table = case.ctx.extra["live_table"]
         dep_ = depth_map(d)
-        rows = [(D, live_arrival(d, D, dep_), table[D]) for D in range(LIVE_WINDOW)]
+        masks_ = live_masks(d, dep_)
+        rows = [(D, live_arrival(d, D, dep_, masks_), table[D]) for D in range(LIVE_WINDOW)]
         sheets.write_table(ws, 2, 2, ["Departure D", "Castle minute", "Checksum"], rows, name="SolLive")
         ws.freeze_panes = "B3"
 

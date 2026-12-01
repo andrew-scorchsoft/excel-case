@@ -192,7 +192,7 @@ def make_case(seed: int = 11, **kw) -> Case:
                     rules=["Fingerprint rule (how MUSE reads a title): take the title in lower case and add one space "
                            "at each end. Slide a 3-character window along it, one character at a time; spaces count as "
                            "characters.",
-                           f"So '{demo}' becomes ' {demo} ' and gives {len(demo_w)} windows: "
+                           f"For example, '{demo}' becomes ' {demo} ' and gives {len(demo_w)} windows: "
                            + ", ".join(f"'{w}'" for w in demo_w) + ".",
                            "Each window lands in one of 16 buckets, numbered 0–15: bucket = (CODE(1st character)×1 + "
                            "CODE(2nd)×2 + CODE(3rd)×3) MOD 16. CODE is Excel's character code: space = 32, a = 97, "
@@ -321,10 +321,10 @@ def make_case(seed: int = 11, **kw) -> Case:
     first_ids = f"{d['query_ids'][0]}–{d['query_ids'][first - 1]}"
     l6 = case.level(6, "Full sweep", "Run MUSE's search for every request on the Queries sheet.\n\n"
                     f"Tip: do not build one cell per request × artifact pair (that is {n_q * n_docs:,} cells). For "
-                    f"MUSE's answers, score requests × shelves ({n_q:,} × {K}), then search only each request's own "
-                    "shelf. L6Q2 also needs each request's true nearest artifact in the whole Vault: work that out "
-                    "inside one formula per request (for example BYROW with MMULT and MAX), so only one result per "
-                    "request lands on the sheet.", points=345,
+                    f"MUSE's answers, a grid of request × shelf dot products ({n_q:,} × {K}) is small; then search "
+                    "only each request's own shelf. L6Q2 also needs each request's true nearest artifact in the "
+                    "whole Vault: work that out inside one formula per request (for example BYROW with MMULT and "
+                    "MAX), so only one result per request lands on the sheet.", points=345,
                     story_beat="The audit. Every request, every hand-out, and the count of visitors MUSE let down.")
     l6.q("L6Q1", f"Audit checksum: for each of the {n_q:,} requests take the numeric part of the artifact MUSE hands "
                  "over (A00042 counts as 42) and add them all up. An artifact handed to several visitors counts "
@@ -333,8 +333,8 @@ def make_case(seed: int = 11, **kw) -> Case:
          example=f"for just the first {first} requests ({first_ids}) the checksum is {sum(ivf[:first])}.",
          explanation=("Wrap the L5Q1 search in a LAMBDA and run it with BYROW over Queries (≈2,000 × 200 × 16 "
                       "multiplies). Sum VALUE(MID(id,2,5)). Every query's result is on the Engine trace sheet."))
-    l6.q("L6Q2", f"How many of the {n_q:,} visitors got the wrong artifact, i.e. MUSE's hand-out is not the true "
-                 "nearest artifact in the whole Vault?",
+    l6.q("L6Q2", f"How many of the {n_q:,} visitors got the wrong artifact, i.e. the artifact MUSE hands over is "
+                 "not the true nearest artifact in the whole Vault?",
          lambda c: int(sum(a != b for a, b in zip(ivf, exact_search(c.data)))),
          example=(f"of the first {first} requests ({first_ids}), "
                   f"{sum(a != b for a, b in zip(ivf[:first], exact_all[:first]))} got the wrong artifact."),
@@ -448,7 +448,7 @@ def build(seed: int = 11, outdir: str | Path = "out/vector_vault"):
         sheets.set_widths(ws, widths)
         ws.freeze_panes = freeze
 
-    vec_w = {1: 3, 2: 10, **{c: 9 for c in range(3, 4 + DIMS)}}
+    vec_w = {1: 3, 2: 11, **{c: 9 for c in range(3, 4 + DIMS)}}
     lib = b.data_sheet("Library", tab_colour="7030A0")
     sheets.write_table(lib, 2, 2, ["ID", "Title"], zip(d["lib_ids"], d["titles"]), name="Library")
     note(lib, f"Card catalogue: {LIB_DOCS} titles, all lower case, one space between words. Table name: Library.",
