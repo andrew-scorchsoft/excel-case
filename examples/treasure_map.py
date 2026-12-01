@@ -450,17 +450,16 @@ def make_case(seed: int = 7) -> Case:
                     "Tip: the tide makes time part of where you are. The same square at a different point of the "
                     "4-turn tide cycle is a different situation, so search over (square, turn number MOD 4), not "
                     "over squares alone.",
-                    rules=["Time now passes in turns, numbered 1, 2, 3, … In each turn you either step one square "
-                           "N, S, E or W, or wait where you are. You are on ▶ before turn 1. This is a new walk: "
-                           "forget the log and the energy costs.",
-                           "You may never enter mountains (M) or deep water (D), or leave the map. Sand, grass, "
-                           "forest and icon squares are always fine.",
-                           "Shallow water (W) depends on the tide. Turns 2, 3, 6, 7, 10, 11, … (turn number MOD 4 = "
-                           "2 or 3, where MOD is the remainder after dividing) are HIGH TIDE: you must not be on a "
-                           "W square when such a turn ends. When any other turn ends (1, 4, 5, 8, 9, …) you may be "
-                           "on W.",
-                           "The fewest turns to a square = the number of the earliest turn that can end on it. "
-                           "Waiting turns count."],
+                    rules=["A new walk (forget the log and the energy costs), timed in turns numbered 1, 2, 3, … "
+                           "Each turn you step one square N, S, E or W, or wait where you are. You are on ▶ "
+                           "before turn 1.",
+                           "Never enter mountains (M) or deep water (D), or leave the map. Sand, grass, forest "
+                           "and icon squares are always fine.",
+                           "Shallow water (W) depends on the tide. Turns 2, 3, 6, 7, 10, 11, … (turn number MOD 4 = 2 or 3; MOD = "
+                           "remainder after dividing) are HIGH TIDE: you must not be on a W square when such a "
+                           "turn ends. When any other turn ends (1, 4, 5, 8, 9, …) you may be.",
+                           "Fewest turns to a square = the number of the earliest turn that can end on it "
+                           "(waits count)."],
                     story_beat="The tide rolls in and out as you walk. Shallow water is a road one moment "
                                "and a trap the next.",
                     breadcrumb="Then the clock on the castle tower starts to chime, and the sea begins to follow it.")
@@ -491,19 +490,18 @@ def make_case(seed: int = 7) -> Case:
     l6 = case.level(6, "Live tide",
                     "The tide now follows the real clock. Work out the earliest minute you can reach the castle and "
                     "each gem: first leaving ▶ at minute 0, then leaving at a minute that you choose.",
-                    rules=["Time is now in event minutes (minute 0 = the event start). Level 5's 4-turn tide no "
-                           "longer applies. The clock on the Live Tide sheet only shows the island right now: your "
-                           "answers never depend on it.",
-                           "Water height at minute m = the TideA value under (m MOD 5) + the TideB value under "
-                           "(m MOD 7), from 0 to 3. Both tables are on the Live Tide sheet, numbered from 0, so in "
-                           "Excel: INDEX(TideA, MOD(m,5)+1) + INDEX(TideB, MOD(m,7)+1).",
-                           "The Live Tide sheet's map (named range Depths) is the Map with every W replaced by that "
-                           "square's depth, 1 to 3. At minute m a shallow-water square is walkable only if its "
-                           "depth ≤ 3 − water height at minute m. Deep water and mountains are never walkable; "
-                           "sand, grass, forest and icon squares always are.",
-                           "You are on ▶ at your departure minute. Every minute you step one square N, S, E or W, "
-                           "or wait (waiting on ▶ is fine). A step or wait that begins at minute m ends at minute "
-                           "m + 1, and the square you are on then must be walkable at minute m + 1."],
+                    rules=["Time is now in event minutes (minute 0 = event start); Level 5's tide no longer "
+                           "applies. The Live Tide sheet's clock only shows the island right now: answers never "
+                           "depend on it.",
+                           "Water height at minute m (0 to 3) = TideA value under m MOD 5 + TideB value under "
+                           "m MOD 7; the tables are on the Live Tide sheet. They are numbered from 0, so in Excel: "
+                           "INDEX(TideA, MOD(m,5)+1) + INDEX(TideB, MOD(m,7)+1).",
+                           "The Live Tide map (named range Depths) is the Map with each W replaced by its depth, "
+                           "1 to 3. At minute m such a square is walkable only if depth ≤ 3 − water height at "
+                           "minute m. Deep water and mountains never are; land and icon squares always are.",
+                           "You are on ▶ at your departure minute. Each minute you step one square N, S, E or W, "
+                           "or wait. A step or wait begun at minute m ends at minute m + 1, when your square must "
+                           "be walkable at minute m + 1."],
                     story_beat="Smoke from the castle is thinning. Down on the beach the sea breathes in and out "
                                "with the clock on the wall: a channel that is a road now may be a river in five minutes.")
     l6.q("L6Q1", "Warm-up: leave ▶ at event minute 0. Live-tide checksum = the earliest event minute at which you "
